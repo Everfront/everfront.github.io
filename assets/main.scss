@@ -1,0 +1,67 @@
+---
+---
+
+@charset "utf-8";
+
+// Solarized Dark palette (https://ethanschoonover.com/solarized/).
+// Values reproduced from minima's "solarized-dark" skin
+// (https://github.com/jekyll/minima/blob/master/_sass/minima/skins/solarized.scss),
+// which is not yet published to the minima gem GitHub Pages builds against,
+// so the palette is mapped onto minima 2.5.1's own variable names here.
+$sol-bg:         #002b36; // base03 - page background
+$sol-bg-alt:     #073642; // base02 - code / table backgrounds
+$sol-fg-muted:   #586e75; // base01 - secondary text, comments
+$sol-fg:         #91a0a1; // base0  - body text
+$sol-fg-strong:  #93a1a1; // base1  - headings, emphasized text
+$sol-yellow:     #b58900;
+$sol-orange:     #cb4b16;
+$sol-red:        #dc322f;
+$sol-magenta:    #d33682;
+$sol-violet:     #6c71c4;
+$sol-blue:       #268bd2;
+$sol-cyan:       #2aa198;
+$sol-green:      #859900;
+$sol-link-blue:  #469edd; // link color (contrast-adjusted for dark background)
+
+$text-color:       $sol-fg;
+$background-color: $sol-bg;
+$brand-color:      $sol-link-blue;
+$grey-color:       $sol-fg-muted;
+$grey-color-light: $sol-bg-alt;
+$grey-color-dark:  $sol-fg-strong;
+
+@import "minima";
+
+// Tagline shown under the page heading (h1.page-heading is 2em; keep this
+// visibly smaller so the site title stays the most prominent text).
+.tagline {
+  @include relative-font-size(1.25);
+  color: $grey-color-dark;
+  margin-top: -($spacing-unit / 2);
+  margin-bottom: $spacing-unit;
+}
+
+// Solarized syntax highlighting, adapted from minima's skins/solarized.scss.
+.highlight {
+  .err { color: #fefeec; background-color: $sol-red; }
+  .c, .c1, .cm, .cp { color: $sol-fg-muted; }
+  .cs { color: $sol-fg-muted; font-style: italic; }
+  .gd, .gd .x, .gr, .gt { color: $sol-red; }
+  .ge { color: $sol-fg; font-style: italic; }
+  .gh, .gu { color: $sol-fg-muted; }
+  .gi, .gi .x { color: $sol-green; }
+  .go, .gp { color: $sol-fg; }
+  .gs { color: $sol-fg-strong; font-weight: bold; }
+  .k, .kc, .kd, .kp, .kr, .nb { color: $sol-orange; }
+  .kt { color: $sol-violet; }
+  .na, .nv, .vc, .vg, .vi { color: $sol-cyan; }
+  .bp { color: $sol-blue; }
+  .nc, .ne, .ni, .nn, .no { color: $sol-violet; }
+  .nf { color: $sol-blue; }
+  .nt { color: $sol-orange; }
+  .o, .ow, .sr { color: $sol-green; }
+  .m, .mf, .mh, .mi, .il, .mo { color: $sol-violet; }
+  .s, .s1, .s2, .sb, .sc, .sd, .se, .sh, .si, .ss, .sx { color: $sol-magenta; }
+  .w, .lineno, .gl { color: $sol-fg-muted; }
+  .hll { background-color: #164145; }
+}

@@ -1,8 +1,9 @@
 ---
 layout: home
+title: Everfront Research
 ---
 
-## Global Portfolio Intelligence
+<p class="tagline">{{ site.description }}</p>
 
 ### About
 

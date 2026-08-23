@@ -3,7 +3,16 @@ description: Global Portfolio Intelligence
 email: hello@everfront.in
 
 theme: minima
-minima:
-  skin: solarized-light
+# GitHub Pages builds against minima 2.5.1, which has no built-in skin
+# support (skins only exist on minima's unreleased master branch), so the
+# solarized-dark palette is vendored directly in assets/main.scss instead
+# of via a `minima.skin` setting.
 
 show_excerpts: false
+# minima's header always lists a nav link for any titled page, and Liquid's
+# `default` filter treats an empty array as blank (falling back to listing
+# every page), so `header_pages: []` alone won't hide it. Pointing at a real
+# but front-matter-less file keeps the array non-empty while matching no
+# entry in site.pages, which suppresses the redundant self-link nav item on
+# this single-page site.
+header_pages: ["README.md"]
