@@ -1,0 +1,9 @@
+title: Everfront Research
+description: Global Portfolio Intelligence
+email: hello@everfront.in
+
+theme: minima
+minima:
+  skin: solarized-light
+
+show_excerpts: false
