@@ -1,0 +1,102 @@
+---
+import "../styles/global.css";
+
+interface Props {
+  title?: string;
+  description?: string;
+  wide?: boolean;
+}
+
+const site = "Everfront Research";
+const { title, description = "Global Portfolio Intelligence", wide = false } = Astro.props;
+const pageTitle = title ? `${title} · ${site}` : site;
+const path = Astro.url.pathname;
+const nav = [
+  { href: "/analyzer/", label: "Analyzer" },
+  { href: "/blog/", label: "Blog" },
+];
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{pageTitle}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(path, Astro.site)} />
+    <meta property="og:title" content={pageTitle} />
+    <meta property="og:description" content={description} />
+    <meta name="theme-color" content="#002b36" />
+    <slot name="head" />
+  </head>
+  <body>
+    <header class="site-header">
+      <div class:list={["container", { wide }]}>
+        <a class="brand" href="/">{site}</a>
+        <nav aria-label="Main">
+          {
+            nav.map((item) => (
+              <a href={item.href} aria-current={path.startsWith(item.href) ? "page" : undefined}>
+                {item.label}
+              </a>
+            ))
+          }
+        </nav>
+      </div>
+    </header>
+    <main class:list={["container", { wide }]}>
+      <slot />
+    </main>
+    <footer class="site-footer">
+      <div class:list={["container", { wide }]}>
+        <span>{site}</span>
+        <a href="mailto:hello@everfront.in">hello@everfront.in</a>
+      </div>
+    </footer>
+  </body>
+</html>
+
+<style>
+  .site-header {
+    border-top: 4px solid var(--gray);
+    border-bottom: 1px solid var(--line);
+  }
+  .site-header .container {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-top: 0.9rem;
+    padding-bottom: 0.9rem;
+  }
+  .brand {
+    color: var(--text-strong);
+    font-size: 1.25rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  nav {
+    display: flex;
+    gap: 1.25rem;
+  }
+  nav a {
+    color: var(--text);
+  }
+  nav a[aria-current="page"] {
+    color: var(--text-strong);
+    box-shadow: 0 2px 0 var(--link);
+  }
+  .site-footer {
+    border-top: 1px solid var(--line);
+    margin-top: 4rem;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+  }
+  .site-footer .container {
+    display: flex;
+    justify-content: space-between;
+    padding-top: 1.25rem;
+    padding-bottom: 1.5rem;
+  }
+</style>

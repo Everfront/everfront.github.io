@@ -1,0 +1,47 @@
+---
+import { getCollection } from "astro:content";
+import Base from "../../layouts/Base.astro";
+
+const posts = (await getCollection("blog", ({ data }) => import.meta.env.DEV || !data.draft)).sort(
+  (a, b) => b.data.date.valueOf() - a.data.date.valueOf(),
+);
+const date = new Intl.DateTimeFormat("en-IN", { dateStyle: "long", timeZone: "UTC" });
+---
+
+<Base title="Blog" description="Research notes on portfolio construction">
+  <h1>Blog</h1>
+  {posts.length === 0 && <p class="muted">No posts yet.</p>}
+  <ul class="posts">
+    {
+      posts.map((post) => (
+        <li>
+          <time datetime={post.data.date.toISOString().slice(0, 10)}>{date.format(post.data.date)}</time>
+          <a href={`/blog/${post.id}/`}>{post.data.title}</a>
+          <p>{post.data.summary}</p>
+        </li>
+      ))
+    }
+  </ul>
+</Base>
+
+<style>
+  .posts {
+    list-style: none;
+    padding: 0;
+  }
+  .posts li {
+    margin: 1.5rem 0;
+  }
+  .posts time {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+  }
+  .posts a {
+    font-size: 1.2rem;
+    font-weight: 600;
+  }
+  .posts p {
+    margin: 0.25rem 0 0;
+  }
+</style>

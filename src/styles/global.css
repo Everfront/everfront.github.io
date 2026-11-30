@@ -1,0 +1,137 @@
+/* Solarized Dark (https://ethanschoonover.com/solarized/), as on the earlier Jekyll site. */
+:root {
+  color-scheme: dark;
+  --bg: #002b36; /* base03: page and chart surface */
+  --bg-alt: #073642; /* base02: cards, inputs, gridlines */
+  --line: #0e4654; /* hairlines and axes, one step off the surface */
+  --text-muted: #839496; /* base0: secondary ink (axis labels, captions) */
+  --text: #91a0a1; /* body text */
+  --text-strong: #c5d0d0; /* headings and figures */
+  --link: #469edd;
+  --blue: #268bd2;
+  --red: #dc322f;
+  --yellow: #b58900;
+  --orange: #cb4b16;
+  --gray: #586e75; /* base01 */
+
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 8px;
+  --page: 760px;
+  --page-wide: 1160px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.6 var(--font);
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+main {
+  flex: 1;
+}
+
+a {
+  color: var(--link);
+  text-decoration: none;
+}
+a:hover {
+  text-decoration: underline;
+}
+
+h1,
+h2,
+h3 {
+  color: var(--text-strong);
+  line-height: 1.25;
+  font-weight: 600;
+}
+h1 {
+  font-size: 2rem;
+  margin: 2rem 0 0.5rem;
+}
+h2 {
+  font-size: 1.35rem;
+  margin: 2.25rem 0 0.75rem;
+}
+h3 {
+  font-size: 1.1rem;
+  margin: 1.5rem 0 0.5rem;
+}
+
+code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  background: var(--bg-alt);
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+}
+
+pre {
+  background: var(--bg-alt);
+  padding: 1rem;
+  border-radius: var(--radius);
+  overflow-x: auto;
+}
+pre code {
+  background: none;
+  padding: 0;
+}
+
+table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+th,
+td {
+  padding: 0.3rem 0.6rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+}
+th:first-child,
+td:first-child {
+  text-align: left;
+}
+th {
+  color: var(--text-strong);
+  font-weight: 600;
+}
+
+.container {
+  max-width: var(--page);
+  margin: 0 auto;
+  padding: 0 1.25rem;
+}
+.container.wide {
+  max-width: var(--page-wide);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}

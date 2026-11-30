@@ -1,0 +1,26 @@
+---
+import Base from "../layouts/Base.astro";
+import Analyzer from "../analyzer/Analyzer.svelte";
+
+const apiBase = import.meta.env.PUBLIC_API_BASE ?? "https://api.everfront.in";
+---
+
+<Base
+  title="Portfolio analyzer"
+  description="Backtest a portfolio of Indian and global assets from every start month since 1999, after inflation, costs and Indian taxes, and simulate retirements funded by it."
+  wide
+>
+  <h1>Portfolio analyzer</h1>
+  <p class="intro">
+    Choose weights for up to 10 assets. Every result is real (after inflation), in rupees, after fund costs and Indian
+    taxes, over the longest history all your assets share.
+  </p>
+  <Analyzer client:load {apiBase} />
+  <noscript><p>The analyzer needs JavaScript.</p></noscript>
+</Base>
+
+<style>
+  .intro {
+    max-width: 70ch;
+  }
+</style>
