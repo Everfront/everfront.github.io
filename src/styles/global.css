@@ -110,6 +110,10 @@ th {
 }
 
 .container {
+  /* an explicit width: <main> is a flex item with auto margins, which would otherwise
+     size it to its content, so charts drawn at a wider (landscape) width would hold the
+     page at that width after the screen narrows, and a phone would zoom out to fit */
+  width: 100%;
   max-width: var(--page);
   margin: 0 auto;
   padding: 0 1.25rem;
