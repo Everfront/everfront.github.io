@@ -127,9 +127,10 @@
     <section aria-labelledby="heatmap-heading">
       <h2 id="heatmap-heading">Real return by start date and holding period</h2>
       <p class="muted caption">
-        Each cell is the yearly real return of investing at the start of a quarter and holding for whole years.
+        Each cell is the yearly real return of investing at the start of a quarter and holding for a whole number of
+        quarters, from 1 to 15 years.
       </p>
-      <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of real yearly returns by start quarter and years held" />
+      <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of real yearly returns by start quarter and holding period" />
     </section>
 
     <section aria-labelledby="drawdown-heading">
@@ -162,7 +163,7 @@
           25th to 75th percentile with the median inside, the whiskers the 5th to 95th, the dots the worst and best.
         </p>
       {/if}
-      <Chart option={spreadChart} height={160} stale={backtestStale} label="Box plot of {spreadYears}-year real yearly returns" />
+      <Chart option={spreadChart} height={340} stale={backtestStale} label="Box plot of {spreadYears}-year real yearly returns" />
     </section>
   {/if}
 
@@ -175,7 +176,7 @@
         The box spans the 25th to 75th percentile, the whiskers the 5th to 95th; the headline rates are the 5th
         percentiles.
       </p>
-      <Chart option={withdrawalChart} height={250} stale={retirementStale} label="Box plots of safe and perpetual withdrawal rates" />
+      <Chart option={withdrawalChart} height={340} stale={retirementStale} label="Box plots of safe and perpetual withdrawal rates" />
     </section>
   {/if}
 {/if}

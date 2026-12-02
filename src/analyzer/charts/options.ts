@@ -60,18 +60,18 @@ function monthAxis(months: string[]) {
   };
 }
 
-// Heatmap colours by band of real CAGR: red for losses, blue for gains, light near zero
-// and darker towards the extremes. Fixed bands, so the same colour means the same return
-// for every portfolio.
+// Heatmap colours by band of real CAGR, 3 points wide: red for losses, blue for gains,
+// light near zero and darker towards the extremes. Fixed bands, so the same colour
+// means the same return for every portfolio.
 const HEATMAP_BANDS: [number | null, number | null, string][] = [
-  [null, -0.1, "#7a1716"],
-  [-0.1, -0.05, "#b82a27"],
-  [-0.05, -0.025, "#e2675f"],
-  [-0.025, 0, "#f3b2aa"],
-  [0, 0.025, "#b5d8f3"],
-  [0.025, 0.05, "#6bb2e8"],
-  [0.05, 0.1, "#2582c6"],
-  [0.1, null, "#13517f"],
+  [null, -0.09, "#7a1716"],
+  [-0.09, -0.06, "#b82a27"],
+  [-0.06, -0.03, "#e2675f"],
+  [-0.03, 0, "#f3b2aa"],
+  [0, 0.03, "#b5d8f3"],
+  [0.03, 0.06, "#6bb2e8"],
+  [0.06, 0.09, "#2582c6"],
+  [0.09, null, "#13517f"],
 ];
 
 const HEATMAP_ROW_PX = 7; // per start quarter
@@ -86,8 +86,16 @@ export function heatmapHeight(heatmap: Backtest["heatmap"]): number {
   return heatmap.start_months.length * HEATMAP_ROW_PX + 110;
 }
 
-/** Real CAGR by holding period in years (x, left to right) and start quarter (y, the
- * earliest at the top). */
+/** "5 years 3 months" */
+function heldFor(months: number): string {
+  const years = Math.floor(months / 12);
+  const rest = months % 12;
+  const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
+  return rest === 0 ? part(years, "year") : `${part(years, "year")} ${part(rest, "month")}`;
+}
+
+/** Real CAGR by holding period, a quarter apart (x, left to right), and start quarter
+ * (y, the earliest at the top). */
 export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
   const data: [number, number, number][] = [];
   heatmap.values.forEach((row, start) =>
@@ -96,7 +104,7 @@ export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
     }),
   );
   const starts = heatmap.start_months;
-  const years = heatmap.holding_period_years;
+  const held = heatmap.holding_period_months;
   const step = starts.length > 96 ? 2 : 1; // label every year, or every other year
   return {
     ...base(),
@@ -105,23 +113,28 @@ export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
       ...tooltip,
       trigger: "item",
       formatter: (p: any) => {
-        const [held, start, value] = p.data as [number, number, number];
-        return `<b>${pct(value, 2)}</b> a year<br/><span style="color:${COLORS.muted}">${years[held]} year${
-          years[held] === 1 ? "" : "s"
-        } from ${monthName(starts[start])}</span>`;
+        const [column, start, value] = p.data as [number, number, number];
+        return `<b>${pct(value, 2)}</b> a year<br/><span style="color:${COLORS.muted}">${heldFor(
+          held[column],
+        )} from ${monthName(starts[start])}</span>`;
       },
     },
     xAxis: {
       type: "category",
       position: "top",
-      data: years.map(String),
+      data: held.map(String),
       name: "Years held",
       nameLocation: "middle",
       nameGap: 24,
       nameTextStyle: { color: COLORS.muted },
       axisLine: { show: false },
       axisTick: { show: false },
-      axisLabel: { color: COLORS.muted, interval: (i: number) => (i + 1) % 5 === 0 || i === 0 },
+      // whole years only: 1, 5, 10, 15
+      axisLabel: {
+        color: COLORS.muted,
+        interval: (i: number) => held[i] === 12 || held[i] % 60 === 0,
+        formatter: (value: string) => String(Number(value) / 12),
+      },
       splitArea: { show: false },
     },
     yAxis: {
@@ -254,60 +267,59 @@ export function rollingOption(rolling: Backtest["rolling"][number]): EChartsOpti
 }
 
 /**
- * Horizontal box plots, one row per box: the box spans the 25th to 75th percentile with
- * the median inside, whiskers the 5th to 95th, dots the worst and best. The worst,
- * median and best are labelled on the chart; the tooltip has every percentile.
+ * Vertical box plots, one column per box: the box spans the 25th to 75th percentile with
+ * the median inside, whiskers the 5th to 95th, dots the worst and best. The scale fits
+ * the data shown. The worst, 5th percentile, median, 95th percentile and best are
+ * labelled on the chart; the tooltip has every percentile.
  */
-function boxesOption(
-  boxes: Box[],
-  names: string[],
-  title: (i: number) => string,
-  range?: { min: number; max: number; interval: number },
-): EChartsOption {
-  // the median's label clears the box (up to 36px tall); the worst and best dots' labels
-  // sit outside them, so they never collide however narrow the box
-  type Side = "top" | "left" | "right";
+function boxesOption(boxes: Box[], names: string[], title: (i: number) => string): EChartsOption {
+  // the median's label sits right of the box (up to 48px wide) and the whisker ends'
+  // labels left of it, so they never collide however short the box; the worst and best
+  // dots' labels sit below and above them
+  type Side = "top" | "bottom" | "left" | "right";
   const label = (position: Side, text: (v: number) => string) => ({
     show: true,
     position,
-    distance: position === "top" ? 22 : 8,
+    distance: position === "right" || position === "left" ? 30 : 6,
     color: COLORS.text,
     fontSize: 11,
-    formatter: (p: any) => text(p.value[0]),
+    formatter: (p: any) => text(p.value[1]),
   });
   const marks = (pick: (b: Box) => number, position: Side, text: (v: number) => string, size: number) => ({
     type: "scatter" as const,
     symbolSize: size,
     itemStyle: { color: COLORS.blue, borderColor: COLORS.surface, borderWidth: 2 },
     label: label(position, text),
-    data: boxes.map((b, i) => [pick(b), i]),
+    data: boxes.map((b, i) => [i, pick(b)]),
     tooltip: { show: false },
     z: 3,
   });
   return {
     ...base(),
-    grid: { left: names.length > 1 ? 330 : 90, right: 90, top: 36, bottom: 28 },
+    // room above the best and below the worst for their labels, and for the names
+    grid: { left: 52, right: 12, top: 28, bottom: names.length > 1 ? 58 : 28 },
     tooltip: boxTooltip(boxes, title),
-    xAxis: { ...valueAxis((v) => pct(v, 0)), ...(range ?? { scale: true }) },
-    yAxis: {
+    xAxis: {
       type: "category",
       data: names,
-      inverse: true,
-      axisLine: { show: false },
+      axisLine: { lineStyle: { color: COLORS.axis } },
       axisTick: { show: false },
-      // names well clear of the worst dot's label, which can reach left of the axis
-      axisLabel: { color: COLORS.text, show: names.length > 1, margin: 90 },
+      // below the worst dot's label, which can reach under the axis
+      axisLabel: { color: COLORS.strong, fontSize: 15, show: names.length > 1, margin: 28 },
     },
+    yAxis: { ...valueAxis((v) => pct(v, 1)), scale: true },
     series: [
       {
         type: "boxplot",
-        boxWidth: [16, 36],
+        boxWidth: [16, 48],
         itemStyle: { color: `${COLORS.blue}33`, borderColor: COLORS.blue, borderWidth: 1.5 },
         data: boxes.map((b) => [b.p5, b.p25, b.p50, b.p75, b.p95]),
       },
-      marks((b) => b.min, "left", (v) => `Worst ${pct(v, 1)}`, 8),
-      marks((b) => b.max, "right", (v) => `Best ${pct(v, 1)}`, 8),
-      { ...marks((b) => b.p50, "top", (v) => `Median ${pct(v, 1)}`, 0), z: 4 },
+      marks((b) => b.min, "bottom", (v) => `Worst ${pct(v, 1)}`, 8),
+      marks((b) => b.max, "top", (v) => `Best ${pct(v, 1)}`, 8),
+      { ...marks((b) => b.p50, "right", (v) => `Median ${pct(v, 1)}`, 0), z: 4 },
+      { ...marks((b) => b.p95, "left", (v) => `95th percentile ${pct(v, 1)}`, 0), z: 4 },
+      { ...marks((b) => b.p5, "left", (v) => `5th percentile ${pct(v, 1)}`, 0), z: 4 },
     ],
   };
 }
@@ -335,25 +347,14 @@ function boxTooltip(boxes: Box[], title: (i: number) => string) {
   };
 }
 
-/** The spread of real CAGRs over every window of the selected length, on a scale that
- * stays the same for every length (from the worst to the best window of any length,
- * rounded out to whole ticks of 10%, or 20% for wide spreads), so moving the slider
- * shows the spread narrowing. */
+/** The spread of real CAGRs over every window of the selected length, on a scale fitted
+ * to that length's windows. */
 export function spreadOption(rolling: Backtest["rolling"], selectedYears: number): EChartsOption {
   const selected = rolling.find((r) => r.years === selectedYears) ?? rolling[rolling.length - 1];
-  const worst = Math.min(...rolling.map((r) => r.box.min));
-  const best = Math.max(...rolling.map((r) => r.box.max));
-  const interval = best - worst > 0.6 ? 0.2 : 0.1;
-  const range = {
-    min: Math.floor(worst / interval) * interval,
-    max: Math.ceil(best / interval) * interval,
-    interval,
-  };
   return boxesOption(
     [selected.box],
     [`${selected.years} years`],
     () => `${selected.years}-year windows (${selected.box.count})`,
-    range,
   );
 }
 

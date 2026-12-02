@@ -68,8 +68,8 @@ export interface Backtest {
   };
   heatmap: {
     start_months: string[];
-    holding_period_years: number[];
-    values: (number | null)[][]; // [start][years - 1]
+    holding_period_months: number[]; // from 12, a quarter apart
+    values: (number | null)[][]; // [start][holding period]
   };
   drawdowns: { start: string; values: number[] }; // one value per month from `start`
   rolling: { years: number; first_end: string; values: number[]; box: Box }[];

@@ -78,10 +78,12 @@
     <div class="tile">
       <span class="label">Sharpe ratio</span>
       <span class="value">{ratio(h?.sharpe_ratio)}</span>
+      <span class="note">return above a liquid fund per unit of volatility</span>
     </div>
     <div class="tile">
       <span class="label">Sortino ratio</span>
       <span class="value">{ratio(h?.sortino_ratio)}</span>
+      <span class="note">like Sharpe, but counting only the falls</span>
     </div>
   </div>
 
