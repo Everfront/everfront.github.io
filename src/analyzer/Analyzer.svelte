@@ -114,7 +114,8 @@
     <Headline {meta} {backtest} {retirement} {backtestStale} {retirementStale} />
     <p class="assumptions muted">
       All returns are real (after Indian inflation), in rupees, after fund expense ratios and the capital gains tax
-      paid at each annual rebalance ({meta.settings.slab_rate}% slab rate). Retirements withdraw a fixed real amount
+      paid at each annual rebalance ({meta.settings.slab_rate}% slab rate). Drawdowns are measured on the portfolio's
+      real value, so they are often deeper and last longer than those of nominal prices in fund factsheets. Retirements withdraw a fixed real amount
       at the start of each year for {meta.settings.retirement_years} years, paying a retiree's full income tax, across
       {meta.settings.retirement_simulations.toLocaleString("en-IN")} sequences of returns drawn from history in blocks.
       Past returns do not guarantee future ones.
@@ -136,7 +137,7 @@
     <section aria-labelledby="drawdown-heading">
       <h2 id="drawdown-heading">Drawdowns</h2>
       <p class="muted caption">
-        How far the portfolio was below its previous peak, month by month. Shaded: global crises.
+        How far the portfolio's real value was below its previous peak, month by month. Shaded: global crises.
       </p>
       <Chart option={underwater} height={300} stale={backtestStale} label="Drawdowns of the portfolio over time, with global crises shaded" />
     </section>

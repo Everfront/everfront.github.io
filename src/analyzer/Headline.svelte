@@ -41,7 +41,7 @@
   </div>
 
   <div class="group" class:stale={backtestStale}>
-    <h3>Drawdowns</h3>
+    <h3>Drawdowns <span>of real value</span></h3>
     <div class="tile">
       <span class="label">Deepest</span>
       <span class="value">{pct(h?.max_drawdown.depth)}</span>
@@ -65,12 +65,12 @@
     <div class="tile">
       <span class="label">Ulcer index</span>
       <span class="value">{pct(h?.ulcer_index)}</span>
-      <span class="note">depth and length of drawdowns together</span>
+      <span class="note">depth and length of real drawdowns together</span>
     </div>
   </div>
 
   <div class="group" class:stale={backtestStale}>
-    <h3>Risk <span>monthly, annualized</span></h3>
+    <h3>Risk <span>real, monthly, annualized</span></h3>
     <div class="tile">
       <span class="label">Standard deviation</span>
       <span class="value">{pct(h?.standard_deviation)}</span>
