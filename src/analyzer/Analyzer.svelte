@@ -6,6 +6,7 @@
   import Chart from "./charts/Chart.svelte";
   import {
     drawdownOption,
+    HEATMAP_LEGEND,
     heatmapHeight,
     heatmapOption,
     rollingOption,
@@ -131,6 +132,11 @@
         Each cell is the yearly real return of investing at the start of a quarter and holding for a whole number of
         quarters, from 1 to 15 years.
       </p>
+      <ul class="legend" aria-label="Colour key">
+        {#each HEATMAP_LEGEND as band (band.label)}
+          <li><span class="swatch" style:background={band.color}></span>{band.label}</li>
+        {/each}
+      </ul>
       <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of real yearly returns by start quarter and holding period" />
     </section>
 
@@ -205,6 +211,26 @@
   }
   .hint {
     font-size: 0.9rem;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.9rem;
+    margin: 0 0 0.5rem;
+    padding: 0;
+    list-style: none;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+  .legend li {
+    display: flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+  .swatch {
+    width: 14px;
+    height: 10px;
+    border-radius: 2px;
   }
   .slider {
     display: flex;

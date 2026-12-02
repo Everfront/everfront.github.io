@@ -136,7 +136,7 @@
   }
   .categories {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); /* one column on a phone */
     gap: 1rem;
     margin-top: 1rem;
   }

@@ -81,10 +81,17 @@ function bound(value: number): string {
   return pct(value, Number.isInteger(Math.round(value * 1000) / 10) ? 0 : 1).replace("%", "");
 }
 
-/** The heatmap's height: one row per start quarter, plus the axis and legend. */
+/** The heatmap's height: one row per start quarter, plus the axis. */
 export function heatmapHeight(heatmap: Backtest["heatmap"]): number {
-  return heatmap.start_months.length * HEATMAP_ROW_PX + 110;
+  return heatmap.start_months.length * HEATMAP_ROW_PX + 76;
 }
+
+/** The heatmap's colour key, drawn in HTML beside the chart so that it wraps on narrow
+ * screens (ECharts' own legend is one line, cut off on a phone). */
+export const HEATMAP_LEGEND = HEATMAP_BANDS.map(([lo, hi, color]) => ({
+  color,
+  label: lo == null ? `< ${bound(hi!)}%` : hi == null ? `≥ ${bound(lo)}%` : `${bound(lo)} to ${bound(hi)}%`,
+}));
 
 /** "5 years 3 months" */
 function heldFor(months: number): string {
@@ -108,7 +115,7 @@ export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
   const step = starts.length > 96 ? 2 : 1; // label every year, or every other year
   return {
     ...base(),
-    grid: { left: 48, right: 12, top: 76, bottom: 8 },
+    grid: { left: 48, right: 12, top: 44, bottom: 8 },
     tooltip: {
       ...tooltip,
       trigger: "item",
@@ -155,15 +162,8 @@ export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
         ...(lo == null ? {} : { gte: lo }),
         ...(hi == null ? {} : { lt: hi }),
         color,
-        label: lo == null ? `< ${bound(hi!)}%` : hi == null ? `≥ ${bound(lo)}%` : `${bound(lo)} to ${bound(hi)}%`,
       })),
-      orient: "horizontal",
-      left: "center",
-      top: 0,
-      itemWidth: 14,
-      itemHeight: 10,
-      itemGap: 8,
-      textStyle: { color: COLORS.muted, fontSize: 11 },
+      show: false, // see HEATMAP_LEGEND
     },
     series: [
       {
@@ -269,35 +269,36 @@ export function rollingOption(rolling: Backtest["rolling"][number]): EChartsOpti
 /**
  * Vertical box plots, one column per box: the box spans the 25th to 75th percentile with
  * the median inside, whiskers the 5th to 95th, dots the worst and best. The scale fits
- * the data shown. The worst, 5th percentile, median, 95th percentile and best are
- * labelled on the chart; the tooltip has every percentile.
+ * the data shown. The values of the worst, 5th percentile, median, 95th percentile and
+ * best are labelled on the chart; the tooltip names every percentile.
  */
 function boxesOption(boxes: Box[], names: string[], title: (i: number) => string): EChartsOption {
-  // the median's label sits right of the box (up to 48px wide) and the whisker ends'
-  // labels left of it, so they never collide however short the box; the worst and best
+  const bottom = names.length > 1 ? 58 : 28;
+  // the median's value sits right of the box (up to 48px wide) and the whisker ends'
+  // values left of it, so they never collide however short the box; the worst and best
   // dots' labels sit below and above them
   type Side = "top" | "bottom" | "left" | "right";
-  const label = (position: Side, text: (v: number) => string) => ({
+  const label = (position: Side) => ({
     show: true,
     position,
     distance: position === "right" || position === "left" ? 30 : 6,
     color: COLORS.text,
     fontSize: 11,
-    formatter: (p: any) => text(p.value[1]),
+    formatter: (p: any) => pct(p.value[1], 1),
   });
-  const marks = (pick: (b: Box) => number, position: Side, text: (v: number) => string, size: number) => ({
+  const marks = (pick: (b: Box) => number, position: Side, size: number) => ({
     type: "scatter" as const,
     symbolSize: size,
     itemStyle: { color: COLORS.blue, borderColor: COLORS.surface, borderWidth: 2 },
-    label: label(position, text),
+    label: label(position),
     data: boxes.map((b, i) => [i, pick(b)]),
     tooltip: { show: false },
     z: 3,
   });
-  return {
+  const option: EChartsOption = {
     ...base(),
     // room above the best and below the worst for their labels, and for the names
-    grid: { left: 52, right: 12, top: 28, bottom: names.length > 1 ? 58 : 28 },
+    grid: { left: 52, right: 12, top: 28, bottom },
     tooltip: boxTooltip(boxes, title),
     xAxis: {
       type: "category",
@@ -305,7 +306,8 @@ function boxesOption(boxes: Box[], names: string[], title: (i: number) => string
       axisLine: { lineStyle: { color: COLORS.axis } },
       axisTick: { show: false },
       // below the worst dot's label, which can reach under the axis
-      axisLabel: { color: COLORS.strong, fontSize: 15, show: names.length > 1, margin: 28 },
+      // every name, even where ECharts would hide one for overlapping its neighbour
+      axisLabel: { color: COLORS.strong, fontSize: 15, show: names.length > 1, margin: 28, interval: 0 },
     },
     yAxis: { ...valueAxis((v) => pct(v, 1)), scale: true },
     series: [
@@ -315,11 +317,24 @@ function boxesOption(boxes: Box[], names: string[], title: (i: number) => string
         itemStyle: { color: `${COLORS.blue}33`, borderColor: COLORS.blue, borderWidth: 1.5 },
         data: boxes.map((b) => [b.p5, b.p25, b.p50, b.p75, b.p95]),
       },
-      marks((b) => b.min, "bottom", (v) => `Worst ${pct(v, 1)}`, 8),
-      marks((b) => b.max, "top", (v) => `Best ${pct(v, 1)}`, 8),
-      { ...marks((b) => b.p50, "right", (v) => `Median ${pct(v, 1)}`, 0), z: 4 },
-      { ...marks((b) => b.p95, "left", (v) => `95th percentile ${pct(v, 1)}`, 0), z: 4 },
-      { ...marks((b) => b.p5, "left", (v) => `5th percentile ${pct(v, 1)}`, 0), z: 4 },
+      marks((b) => b.min, "bottom", 8),
+      marks((b) => b.max, "top", 8),
+      { ...marks((b) => b.p50, "right", 0), z: 4 },
+      { ...marks((b) => b.p95, "left", 0), z: 4 },
+      { ...marks((b) => b.p5, "left", 0), z: 4 },
+    ],
+  };
+  // on a phone, a name is wider than its share of the chart: break it after the first word
+  return {
+    baseOption: option,
+    media: [
+      {
+        query: { maxWidth: 560 },
+        option: {
+          grid: { bottom: bottom + 18 },
+          xAxis: { axisLabel: { fontSize: 14, lineHeight: 18, formatter: (name: string) => name.replace(" ", "\n") } },
+        },
+      },
     ],
   };
 }

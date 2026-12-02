@@ -48,6 +48,9 @@
 <style>
   .chart {
     width: 100%;
+    /* while the screen rotates, the canvas keeps its old width until the resize below;
+       clipped, it can't widen the page (which makes a phone zoom out and stay zoomed) */
+    overflow: hidden;
     transition: opacity 150ms;
   }
   .stale {
