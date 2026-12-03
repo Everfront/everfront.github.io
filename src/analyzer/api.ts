@@ -32,7 +32,39 @@ export interface Meta {
     box_percentiles: number[];
   };
   crises: Crisis[];
+  universe: UniverseInfo | null; // null while the universe isn't available
 }
+
+/** Every portfolio of up to `max_assets` of `assets`, in 10% steps (see universeOption). */
+export interface UniverseInfo {
+  assets: string[];
+  max_assets: number;
+  portfolios: number;
+  period: { start: string; end: string };
+}
+
+/** A density map of the universe's portfolios on one risk-vs-return chart. */
+export interface Cloud {
+  x: "standard_deviation" | "ulcer_index";
+  y: "cagr" | "baseline_15y";
+  x_range: [number, number];
+  y_range: [number, number];
+  bins: [number, number];
+  cells: number[]; // flat [x cell, y cell, portfolios, ...], non-empty cells only
+  frontier: [number, number][]; // by risk
+  assets: Record<string, [number, number]>; // each asset on its own
+}
+
+export interface Universe {
+  version: string;
+  inflation_adjusted: boolean;
+  portfolios: number;
+  period: { start: string; end: string };
+  charts: { std_cagr: Cloud; ulcer_baseline15: Cloud };
+}
+
+/** A portfolio's measures over the universe's period, computed as for the universe. */
+export type UniversePoint = Record<Cloud["x"] | Cloud["y"], number | null>;
 
 export interface Crisis {
   name: string;
@@ -74,6 +106,7 @@ export interface Backtest {
   };
   drawdowns: { start: string; values: number[] }; // one value per month from `start`
   rolling: { years: number; first_end: string; values: number[]; box: Box }[];
+  universe: UniversePoint | null; // null if the portfolio holds assets outside the universe
 }
 
 export interface Retirement {
@@ -132,9 +165,14 @@ export class Api {
     return this.result<Retirement>("retirement", weights);
   }
 
-  private async result<T>(kind: string, weights: string, retried = false): Promise<T> {
+  /** The universe's clouds, real or nominal (only when `meta().universe` isn't null). */
+  universe(real = true): Promise<Universe> {
+    return this.result<Universe>(real ? "universe" : "universe-nominal", null);
+  }
+
+  private async result<T>(kind: string, weights: string | null, retried = false): Promise<T> {
     const { version } = await this.meta();
-    const key = `${version}/${kind}?w=${weights}`;
+    const key = weights === null ? `${version}/${kind}` : `${version}/${kind}?w=${weights}`;
     let promise = this.results.get(key) as Promise<T> | undefined;
     if (!promise) {
       promise = this.fetchJson<T>(`/v1/${key}`);

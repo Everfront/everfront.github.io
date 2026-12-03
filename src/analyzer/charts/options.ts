@@ -2,7 +2,7 @@
 // Solarized Dark palette: blue for gains, red for losses (validated as a pair against
 // the #002b36 surface), gray for the neutral middle and for whatever isn't selected.
 import type { EChartsOption } from "echarts";
-import type { Backtest, Box, Crisis, Retirement } from "../api";
+import type { Backtest, Box, Cloud, Crisis, Retirement, UniversePoint } from "../api";
 import { monthFromIndex, monthIndex, monthName, monthsFrom, pct } from "../format";
 
 export const COLORS = {
@@ -16,6 +16,8 @@ export const COLORS = {
   red: "#dc322f",
   gray: "#586e75",
   band: "rgba(147, 161, 161, 0.10)", // crisis highlights
+  asset: "#268bd2", // single assets on the universe's charts (blue, circles)
+  portfolio: "#b58900", // the visitor's portfolio there (yellow, a diamond); validated as a pair
 };
 
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -383,4 +385,145 @@ export function withdrawalOption(retirement: Retirement): EChartsOption {
   return boxesOption([retirement.safe_box, retirement.perpetual_box], WITHDRAWAL_LABELS, (i) =>
     `${WITHDRAWAL_LABELS[i]} (${retirement.simulations.toLocaleString("en-IN")} retirements)`,
   );
+}
+
+// ---------------------------------------------------------------- the universe
+
+export const CLOUD_LABELS: Record<Cloud["x"] | Cloud["y"], string> = {
+  standard_deviation: "Standard deviation",
+  cagr: "CAGR",
+  ulcer_index: "Ulcer index",
+  baseline_15y: "15-year baseline CAGR",
+};
+
+/** A gray whose opacity grows with the square root of the portfolios in a cell: lone
+ * portfolios stay visible, and the dense core stands out from the fringes. */
+function density(count: number, most: number): string {
+  const alpha = 0.1 + 0.85 * Math.sqrt(count / most);
+  return `rgba(147, 161, 161, ${alpha.toFixed(3)})`;
+}
+
+/** An axis range widened to whole ticks of a round step (1, 2, 2.5, 5 or 10 points),
+ * about 5 of them, so that the end labels fall on ticks and never crowd their neighbours. */
+function niceRange(low: number, high: number): { min: number; max: number; interval: number } {
+  const step = [0.01, 0.02, 0.025, 0.05, 0.1, 0.2].find((s) => (high - low) / s <= 6) ?? 0.25;
+  const round = (v: number) => Math.round(v * 1e6) / 1e6;
+  return { min: round(Math.floor(low / step + 1e-9) * step), max: round(Math.ceil(high / step - 1e-9) * step), interval: step };
+}
+
+/**
+ * The universe on one risk-vs-return chart: a density map of every portfolio (gray), its
+ * frontier (a line), each asset on its own (blue circles, named on hover) and the
+ * visitor's portfolio (a yellow diamond), if it can be placed.
+ */
+export function universeOption(
+  cloud: Cloud,
+  point: UniversePoint | null,
+  assetNames: Record<string, string>,
+  kind: "real" | "nominal",
+): EChartsOption {
+  const [x0, x1] = cloud.x_range;
+  const [y0, y1] = cloud.y_range;
+  const dx = (x1 - x0) / cloud.bins[0];
+  const dy = (y1 - y0) / cloud.bins[1];
+  const cells: [number, number, number][] = [];
+  let most = 1;
+  for (let k = 0; k < cloud.cells.length; k += 3) {
+    const count = cloud.cells[k + 2];
+    cells.push([x0 + (cloud.cells[k] + 0.5) * dx, y0 + (cloud.cells[k + 1] + 0.5) * dy, count]);
+    most = Math.max(most, count);
+  }
+  const xLabel = CLOUD_LABELS[cloud.x];
+  const yLabel = `${kind === "real" ? "Real" : "Nominal"} ${CLOUD_LABELS[cloud.y]}`;
+  const values = (x: number, y: number) =>
+    `<span style="color:${COLORS.muted}">${xLabel}</span> <b>${pct(x, 1)}</b><br/>` +
+    `<span style="color:${COLORS.muted}">${yLabel}</span> <b>${pct(y, 2)}</b>`;
+  const mine = point && point[cloud.x] != null && point[cloud.y] != null ? [point[cloud.x]!, point[cloud.y]!] : null;
+  // the axes cover the cloud, and the portfolio if it lies outside it
+  const fit = (low: number, high: number, value: number | undefined) =>
+    niceRange(value == null ? low : Math.min(low, value), value == null ? high : Math.max(high, value));
+  const xRange = fit(x0, x1, mine?.[0]);
+  const yRange = fit(y0, y1, mine?.[1]);
+  const assets = Object.entries(cloud.assets).map(([id, [x, y]]) => ({ name: assetNames[id] ?? id, value: [x, y] }));
+  return {
+    ...base(),
+    grid: { left: 56, right: 16, top: 16, bottom: 52 },
+    tooltip: { ...tooltip, trigger: "item" },
+    xAxis: {
+      ...valueAxis((v) => pct(v, 0)),
+      ...xRange,
+      name: xLabel,
+      nameLocation: "middle",
+      nameGap: 30,
+      nameTextStyle: { color: COLORS.muted },
+    },
+    yAxis: {
+      ...valueAxis((v) => pct(v, 0)),
+      ...yRange,
+      name: yLabel,
+      nameLocation: "middle",
+      nameGap: 42,
+      nameTextStyle: { color: COLORS.muted },
+    },
+    series: [
+      {
+        type: "custom",
+        data: cells,
+        z: 1,
+        renderItem: (_: any, api: any) => {
+          const x = api.value(0) as number;
+          const y = api.value(1) as number;
+          const [left, top] = api.coord([x - dx / 2, y + dy / 2]);
+          const [right, bottom] = api.coord([x + dx / 2, y - dy / 2]);
+          // on whole pixels, so that neighbouring cells meet without seams
+          const px = Math.round(left);
+          const py = Math.round(top);
+          return {
+            type: "rect",
+            shape: { x: px, y: py, width: Math.round(right) - px, height: Math.round(bottom) - py },
+            style: { fill: density(api.value(2) as number, most) },
+          };
+        },
+        tooltip: {
+          formatter: (p: any) => {
+            const [x, y, count] = p.data as [number, number, number];
+            return (
+              `<b>${count.toLocaleString("en-IN")} portfolio${count === 1 ? "" : "s"}</b><br/>` +
+              `<span style="color:${COLORS.muted}">${xLabel} ${pct(x - dx / 2, 1)} to ${pct(x + dx / 2, 1)}<br/>` +
+              `${yLabel} ${pct(y - dy / 2, 2)} to ${pct(y + dy / 2, 2)}</span>`
+            );
+          },
+        },
+      },
+      {
+        type: "line",
+        data: cloud.frontier,
+        z: 2,
+        showSymbol: false,
+        silent: true,
+        lineStyle: { color: COLORS.strong, width: 1.5, opacity: 0.8 },
+        tooltip: { show: false },
+      },
+      {
+        type: "scatter",
+        data: assets,
+        z: 3,
+        symbol: "circle",
+        symbolSize: 9,
+        itemStyle: { color: COLORS.asset, borderColor: COLORS.surface, borderWidth: 2 },
+        emphasis: { scale: 1.4 },
+        tooltip: { formatter: (p: any) => `<b>${p.name}</b><br/>${values(p.value[0], p.value[1])}` },
+      },
+      {
+        type: "scatter",
+        data: mine ? [{ name: "Your portfolio", value: mine }] : [],
+        z: 4,
+        symbol: "diamond",
+        symbolSize: 16,
+        itemStyle: { color: COLORS.portfolio, borderColor: COLORS.surface, borderWidth: 2 },
+        emphasis: { scale: 1.2 },
+        tooltip: { formatter: (p: any) => `<b>Your portfolio</b><br/>${values(p.value[0], p.value[1])}` },
+      },
+    ],
+  };
 }

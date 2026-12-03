@@ -2,7 +2,16 @@
   // The portfolio analyzer: weights in, headline numbers and charts out. Results come
   // from the API (see api.ts); sliders only re-slice results already here.
   import { onMount } from "svelte";
-  import { Api, canonicalWeights, parseWeights, type Backtest, type Meta, type Retirement, type Weights } from "./api";
+  import {
+    Api,
+    canonicalWeights,
+    parseWeights,
+    type Backtest,
+    type Meta,
+    type Retirement,
+    type Universe,
+    type Weights,
+  } from "./api";
   import Chart from "./charts/Chart.svelte";
   import {
     drawdownOption,
@@ -11,6 +20,7 @@
     heatmapOption,
     rollingOption,
     spreadOption,
+    universeOption,
     withdrawalOption,
   } from "./charts/options";
   import { duration, monthName } from "./format";
@@ -105,6 +115,59 @@
   const rollingChart = $derived(rolling ? rollingOption(rolling) : null);
   const spreadChart = $derived(backtest ? spreadOption(backtest.rolling, spreadYears) : null);
   const withdrawalChart = $derived(retirement ? withdrawalOption(retirement) : null);
+
+  // The universe's clouds: fetched once the section is near the screen (they're the
+  // largest response), real or nominal as chosen.
+  let universe = $state<Universe | null>(null);
+  let universeSection = $state<HTMLElement | null>(null);
+  let universeNear = $state(false);
+  $effect(() => {
+    if (!universeSection || universeNear) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) universeNear = true;
+      },
+      { rootMargin: "600px 0px" },
+    );
+    observer.observe(universeSection);
+    return () => observer.disconnect();
+  });
+  $effect(() => {
+    if (!meta?.universe || !universeNear) return;
+    const requestedReal = real;
+    api
+      .universe(requestedReal)
+      .then((u) => {
+        if (requestedReal === real) universe = u;
+      })
+      .catch((e: Error) => (error = e.message));
+  });
+  const assetNames = $derived(
+    Object.fromEntries((meta?.categories ?? []).flatMap((c) => c.assets.map((a) => [a.id, a.name]))),
+  );
+  // held assets whose history starts too late for the universe
+  const outside = $derived(
+    meta?.universe
+      ? Object.keys(weights)
+          .filter((id) => weights[id] > 0 && !meta!.universe!.assets.includes(id))
+          .map((id) => assetNames[id] ?? id)
+      : [],
+  );
+  const universeKind = $derived(universe?.inflation_adjusted === false ? "nominal" : "real");
+  const universeStale = $derived(backtestStale || (universe !== null && universe.inflation_adjusted !== real));
+  // the portfolio's point, from a backtest of the same kind as the clouds
+  const point = $derived(
+    backtest && universe && backtest.inflation_adjusted === universe.inflation_adjusted ? backtest.universe : null,
+  );
+  const stdChart = $derived(universe ? universeOption(universe.charts.std_cagr, point, assetNames, universeKind) : null);
+  const ulcerChart = $derived(
+    universe ? universeOption(universe.charts.ulcer_baseline15, point, assetNames, universeKind) : null,
+  );
+
+  /** "A, B and C" */
+  function listed(names: string[]): string {
+    return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  }
 </script>
 
 {#if loadError}
@@ -217,6 +280,45 @@
       <Chart option={withdrawalChart} height={340} stale={retirementStale} label="Box plots of safe and perpetual withdrawal rates" />
     </section>
   {/if}
+
+  {#if meta.universe}
+    {@const u = meta.universe}
+    <section bind:this={universeSection} aria-labelledby="universe-heading">
+      <h2 id="universe-heading">Among {u.portfolios.toLocaleString("en-IN")} portfolios</h2>
+      <p class="muted caption">
+        Every portfolio of up to {u.max_assets} of the {u.assets.length} assets with history since 1999, in 10% steps,
+        measured over the months they share ({monthName(u.period.start)} to {monthName(u.period.end)}) with the same
+        taxes and costs. Gray shows where the portfolios lie, darker where there are more. The line is the frontier:
+        no portfolio has a higher return for the same or less risk. Hover over a blue dot to see its asset.
+      </p>
+      <ul class="legend" aria-label="Key">
+        <li><span class="swatch cloud"></span>Portfolios</li>
+        <li><span class="dot asset"></span>Each asset on its own</li>
+        <li><span class="dot diamond"></span>Your portfolio</li>
+        <li><span class="line"></span>Frontier</li>
+      </ul>
+      {#if outside.length}
+        <p class="muted note">
+          Your portfolio isn't shown: {listed(outside)}
+          {outside.length === 1 ? "has" : "have"} no history from 1999.
+        </p>
+      {:else}
+        <p class="muted note">
+          Your portfolio is measured over the same months as the others, so its numbers can differ from those above.
+        </p>
+      {/if}
+
+      <h3>{universeKind === "real" ? "Real" : "Nominal"} CAGR against standard deviation</h3>
+      <Chart option={stdChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' {universeKind} CAGR against standard deviation, with each asset and your portfolio marked" />
+
+      <h3>15-year baseline against ulcer index</h3>
+      <p class="muted caption">
+        The baseline is the 15th percentile of the {universeKind} CAGRs of every 15-year window: 85% of them did
+        better. The ulcer index measures how deep and long the drawdowns were.
+      </p>
+      <Chart option={ulcerChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' 15-year baseline {universeKind} CAGR against ulcer index, with each asset and your portfolio marked" />
+    </section>
+  {/if}
 {/if}
 
 <style>
@@ -300,6 +402,36 @@
     width: 14px;
     height: 10px;
     border-radius: 2px;
+  }
+  .swatch.cloud {
+    background: linear-gradient(90deg, rgba(147, 161, 161, 0.2), rgba(147, 161, 161, 0.95));
+  }
+  .dot {
+    width: 9px;
+    height: 9px;
+  }
+  .dot.asset {
+    border-radius: 50%;
+    background: #268bd2;
+  }
+  .dot.diamond {
+    width: 10px;
+    height: 10px;
+    background: #b58900;
+    transform: rotate(45deg) scale(0.85);
+  }
+  .line {
+    width: 16px;
+    height: 0;
+    border-top: 1.5px solid #c5d0d0;
+  }
+  h3 {
+    margin: 1.75rem 0 0.25rem;
+    font-size: 1.05rem;
+  }
+  .note {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
   }
   .slider {
     display: flex;
