@@ -6,8 +6,8 @@
   import Chart from "./charts/Chart.svelte";
   import {
     drawdownOption,
-    HEATMAP_LEGEND,
     heatmapHeight,
+    heatmapLegend,
     heatmapOption,
     rollingOption,
     spreadOption,
@@ -31,6 +31,7 @@
   let backtest = $state<Backtest | null>(null);
   let retirement = $state<Retirement | null>(null);
   let error = $state<string | null>(null);
+  let real = $state(true); // real returns (after inflation) or nominal; retirements are always real
   let rollingYears = $state(10);
   let spreadYears = $state(10);
 
@@ -38,11 +39,16 @@
   const total = $derived(Object.values(weights).reduce((sum, w) => sum + (w || 0), 0));
   const held = $derived(Object.values(weights).filter((w) => w > 0).length);
   const valid = $derived(meta !== null && total === 100 && held >= 1 && held <= meta.max_assets);
-  const backtestStale = $derived(backtest?.weights !== canonical);
+  const backtestStale = $derived(backtest?.weights !== canonical || backtest?.inflation_adjusted !== real);
+  // the backtest's kind of return, for labels: "real" or "nominal"
+  const kind = $derived(backtest?.inflation_adjusted === false ? "nominal" : "real");
+  const Kind = $derived(kind === "real" ? "Real" : "Nominal");
   const retirementStale = $derived(retirement?.weights !== canonical);
 
   onMount(() => {
-    const fromHash = new URLSearchParams(location.hash.slice(1)).get("w");
+    const hash = new URLSearchParams(location.hash.slice(1));
+    const fromHash = hash.get("w");
+    real = hash.get("returns") !== "nominal";
     api
       .meta()
       .then((m) => {
@@ -54,9 +60,11 @@
       .catch((e: Error) => (loadError = e.message));
   });
 
-  // the portfolio is in the URL, so it can be shared
+  // the portfolio (and nominal returns, if chosen) is in the URL, so it can be shared
   $effect(() => {
-    if (meta) history.replaceState(null, "", canonical ? `#w=${canonical}` : location.pathname);
+    if (!meta) return;
+    const parts = [canonical && `w=${canonical}`, !real && "returns=nominal"].filter(Boolean);
+    history.replaceState(null, "", parts.length ? `#${parts.join("&")}` : location.pathname);
   });
 
   // fetch the results shortly after the weights stop changing; a response for weights
@@ -64,12 +72,13 @@
   $effect(() => {
     if (!valid) return;
     const requested = canonical;
+    const requestedReal = real;
     const timer = setTimeout(() => {
       error = null;
       api
-        .backtest(requested)
+        .backtest(requested, requestedReal)
         .then((r) => {
-          if (requested === canonical) backtest = r;
+          if (requested === canonical && requestedReal === real) backtest = r;
         })
         .catch((e: Error) => (error = e.message));
       api
@@ -90,7 +99,8 @@
   const rolling = $derived(backtest?.rolling[Math.min(rollingYears, windows) - 1] ?? null);
   const spread = $derived(backtest?.rolling[Math.min(spreadYears, windows) - 1] ?? null);
 
-  const heatmap = $derived(backtest ? heatmapOption(backtest.heatmap) : null);
+  const heatmap = $derived(backtest ? heatmapOption(backtest.heatmap, backtest.inflation_adjusted) : null);
+  const legend = $derived(heatmapLegend(backtest?.inflation_adjusted ?? true));
   const underwater = $derived(backtest && meta ? drawdownOption(backtest.drawdowns, meta.crises) : null);
   const rollingChart = $derived(rolling ? rollingOption(rolling) : null);
   const spreadChart = $derived(backtest ? spreadOption(backtest.rolling, spreadYears) : null);
@@ -111,12 +121,33 @@
     <p class="muted hint">Showing the last complete portfolio. Weights must add up to 100%.</p>
   {/if}
 
+  <fieldset class="mode">
+    <legend>Returns</legend>
+    <label><input type="radio" name="returns" value={true} bind:group={real} />Real (after inflation)</label>
+    <label><input type="radio" name="returns" value={false} bind:group={real} />Nominal</label>
+  </fieldset>
+  {#if !real}
+    <p class="warning" role="note">
+      <strong>Nominal returns are not adjusted for inflation.</strong> Part of each year's return only makes up for
+      rising prices (about 6% a year in India since 1999), so nominal returns overstate how much more your money can
+      buy: a 10% nominal return in a year of 6% inflation is only about 4% real. Use nominal returns to compare with
+      fund factsheets, and real returns to plan. Withdrawal rates from the retirement simulations always take inflation
+      into account.
+    </p>
+  {/if}
+
   {#if backtest || retirement}
     <Headline {meta} {backtest} {retirement} {backtestStale} {retirementStale} />
     <p class="assumptions muted">
-      All returns are real (after Indian inflation), in rupees, after fund expense ratios and the capital gains tax
-      paid at each annual rebalance ({meta.settings.slab_rate}% slab rate). Drawdowns are measured on the portfolio's
-      real value, so they are often deeper and last longer than those of nominal prices in fund factsheets. Retirements withdraw a fixed real amount
+      {#if kind === "real"}
+        All returns are real (after Indian inflation), in rupees, after fund expense ratios and the capital gains tax
+        paid at each annual rebalance ({meta.settings.slab_rate}% slab rate). Drawdowns are measured on the portfolio's
+        real value, so they are often deeper and last longer than those of nominal prices in fund factsheets.
+      {:else}
+        Returns and drawdowns are nominal (not adjusted for inflation), in rupees, after fund expense ratios and the
+        capital gains tax paid at each annual rebalance ({meta.settings.slab_rate}% slab rate).
+      {/if}
+      Withdrawal rates always take inflation into account: retirements withdraw a fixed real amount
       at the start of each year for {meta.settings.retirement_years} years, paying a retiree's full income tax, across
       {meta.settings.retirement_simulations.toLocaleString("en-IN")} sequences of returns drawn from history in blocks.
       Past returns do not guarantee future ones.
@@ -127,50 +158,50 @@
 
   {#if backtest}
     <section aria-labelledby="heatmap-heading">
-      <h2 id="heatmap-heading">Real return by start date and holding period</h2>
+      <h2 id="heatmap-heading">{Kind} return by start date and holding period</h2>
       <p class="muted caption">
-        Each cell is the yearly real return of investing at the start of a quarter and holding for a whole number of
+        Each cell is the yearly {kind} return of investing at the start of a quarter and holding for a whole number of
         quarters, from 1 to 15 years.
       </p>
       <ul class="legend" aria-label="Colour key">
-        {#each HEATMAP_LEGEND as band (band.label)}
+        {#each legend as band (band.label)}
           <li><span class="swatch" style:background={band.color}></span>{band.label}</li>
         {/each}
       </ul>
-      <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of real yearly returns by start quarter and holding period" />
+      <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of {kind} yearly returns by start quarter and holding period" />
     </section>
 
     <section aria-labelledby="drawdown-heading">
       <h2 id="drawdown-heading">Drawdowns</h2>
       <p class="muted caption">
-        How far the portfolio's real value was below its previous peak, month by month. Shaded: global crises.
+        How far the portfolio's {kind} value was below its previous peak, month by month. Shaded: global crises.
       </p>
       <Chart option={underwater} height={300} stale={backtestStale} label="Drawdowns of the portfolio over time, with global crises shaded" />
     </section>
 
     <section aria-labelledby="rolling-heading">
-      <h2 id="rolling-heading">Rolling {rollingYears}-year real returns</h2>
+      <h2 id="rolling-heading">Rolling {rollingYears}-year {kind} returns</h2>
       <label class="slider">
         <span>Window: <strong>{rollingYears} year{rollingYears === 1 ? "" : "s"}</strong></span>
         <input type="range" min="1" max={windows} step="1" bind:value={rollingYears} />
       </label>
-      <p class="muted caption">The yearly real return of every {rollingYears}-year window, by the month it ends.</p>
-      <Chart option={rollingChart} height={300} stale={backtestStale} label="Bar chart of rolling {rollingYears}-year real returns by end month" />
+      <p class="muted caption">The yearly {kind} return of every {rollingYears}-year window, by the month it ends.</p>
+      <Chart option={rollingChart} height={300} stale={backtestStale} label="Bar chart of rolling {rollingYears}-year {kind} returns by end month" />
     </section>
 
     <section aria-labelledby="spread-heading">
-      <h2 id="spread-heading">Spread of {spreadYears}-year real returns</h2>
+      <h2 id="spread-heading">Spread of {spreadYears}-year {kind} returns</h2>
       <label class="slider">
         <span>Window: <strong>{spreadYears} year{spreadYears === 1 ? "" : "s"}</strong></span>
         <input type="range" min="1" max={windows} step="1" bind:value={spreadYears} />
       </label>
       {#if spread}
         <p class="muted caption">
-          The yearly real returns of all {spread.box.count} overlapping {spreadYears}-year windows. The box spans the
+          The yearly {kind} returns of all {spread.box.count} overlapping {spreadYears}-year windows. The box spans the
           25th to 75th percentile with the median inside, the whiskers the 5th to 95th, the dots the worst and best.
         </p>
       {/if}
-      <Chart option={spreadChart} height={340} stale={backtestStale} label="Box plot of {spreadYears}-year real yearly returns" />
+      <Chart option={spreadChart} height={340} stale={backtestStale} label="Box plot of {spreadYears}-year {kind} yearly returns" />
     </section>
   {/if}
 
@@ -211,6 +242,44 @@
   }
   .hint {
     font-size: 0.9rem;
+  }
+  .mode {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.25rem;
+    margin: 1.5rem 0 0;
+    padding: 0;
+    border: none;
+    font-size: 0.9rem;
+  }
+  .mode legend {
+    float: left; /* keeps the legend on the row with the choices */
+    margin-right: 0.25rem;
+    padding: 0;
+    color: var(--text-strong);
+    font-weight: 600;
+  }
+  .mode label {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    cursor: pointer;
+  }
+  .mode input {
+    accent-color: var(--blue);
+    margin: 0;
+  }
+  .warning {
+    max-width: 75ch;
+    margin: 0.75rem 0 0;
+    padding: 0.5rem 0.75rem;
+    border-left: 3px solid var(--yellow);
+    background: var(--bg-alt);
+    font-size: 0.9rem;
+  }
+  .warning strong {
+    color: var(--text-strong);
   }
   .legend {
     display: flex;

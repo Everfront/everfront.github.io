@@ -12,8 +12,8 @@ const apiBase = import.meta.env.PUBLIC_API_BASE ?? "https://api.everfront.in";
 >
   <h1>Portfolio analyzer</h1>
   <p class="intro">
-    Choose weights for up to 10 assets. Every result is real (after inflation), in rupees, after fund costs and Indian
-    taxes, over the longest history all your assets share.
+    Choose weights for up to 10 assets. Results are real (after inflation) unless you choose nominal returns, in rupees,
+    after fund costs and Indian taxes, over the longest history all your assets share.
   </p>
   <Analyzer client:load {apiBase} />
   <noscript><p>The analyzer needs JavaScript.</p></noscript>

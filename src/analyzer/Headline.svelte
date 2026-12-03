@@ -19,11 +19,13 @@
 
   const s = $derived(meta.settings);
   const h = $derived(backtest?.headline);
+  // the backtest's kind of return; retirements are always real
+  const kind = $derived(backtest?.inflation_adjusted === false ? "nominal" : "real");
 </script>
 
 <section class="headline" aria-label="Summary">
   <div class="group" class:stale={backtestStale}>
-    <h3>Returns <span>real, a year</span></h3>
+    <h3>Returns <span>{kind}, a year</span></h3>
     <div class="tile">
       <span class="label">Full period</span>
       <span class="value">{pct(h?.cagr)}</span>
@@ -41,7 +43,7 @@
   </div>
 
   <div class="group" class:stale={backtestStale}>
-    <h3>Drawdowns <span>of real value</span></h3>
+    <h3>Drawdowns <span>of {kind} value</span></h3>
     <div class="tile">
       <span class="label">Deepest</span>
       <span class="value">{pct(h?.max_drawdown.depth)}</span>
@@ -65,12 +67,12 @@
     <div class="tile">
       <span class="label">Ulcer index</span>
       <span class="value">{pct(h?.ulcer_index)}</span>
-      <span class="note">depth and length of real drawdowns together</span>
+      <span class="note">depth and length of {kind} drawdowns together</span>
     </div>
   </div>
 
   <div class="group" class:stale={backtestStale}>
-    <h3>Risk <span>real, monthly, annualized</span></h3>
+    <h3>Risk <span>{kind}, monthly, annualized</span></h3>
     <div class="tile">
       <span class="label">Standard deviation</span>
       <span class="value">{pct(h?.standard_deviation)}</span>

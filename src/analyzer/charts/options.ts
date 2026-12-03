@@ -60,19 +60,20 @@ function monthAxis(months: string[]) {
   };
 }
 
-// Heatmap colours by band of real CAGR, 3 points wide: red for losses, blue for gains,
-// light near zero and darker towards the extremes. Fixed bands, so the same colour
-// means the same return for every portfolio.
-const HEATMAP_BANDS: [number | null, number | null, string][] = [
-  [null, -0.09, "#7a1716"],
-  [-0.09, -0.06, "#b82a27"],
-  [-0.06, -0.03, "#e2675f"],
-  [-0.03, 0, "#f3b2aa"],
-  [0, 0.03, "#b5d8f3"],
-  [0.03, 0.06, "#6bb2e8"],
-  [0.06, 0.09, "#2582c6"],
-  [0.09, null, "#13517f"],
-];
+// Heatmap colours by band of CAGR: red for losses, blue for gains, light near zero and
+// darker towards the extremes. Bands are 3 points wide for real returns and 5 for
+// nominal ones (not adjusted for inflation, so they run higher). Fixed bands, so the same
+// colour means the same return for every portfolio.
+const HEATMAP_COLORS = ["#7a1716", "#b82a27", "#e2675f", "#f3b2aa", "#b5d8f3", "#6bb2e8", "#2582c6", "#13517f"];
+const HEATMAP_BAND_WIDTH = { real: 0.03, nominal: 0.05 };
+
+/** [lower bound, upper bound, colour] of each band; null: unbounded. */
+function heatmapBands(real: boolean): [number | null, number | null, string][] {
+  const width = real ? HEATMAP_BAND_WIDTH.real : HEATMAP_BAND_WIDTH.nominal;
+  // bounds at -3, -2, ..., 3 widths, rounded so that labels and comparisons are exact
+  const at = (k: number) => Math.round(k * width * 1000) / 1000;
+  return HEATMAP_COLORS.map((color, i) => [i === 0 ? null : at(i - 4), i === 7 ? null : at(i - 3), color]);
+}
 
 const HEATMAP_ROW_PX = 7; // per start quarter
 
@@ -88,10 +89,12 @@ export function heatmapHeight(heatmap: Backtest["heatmap"]): number {
 
 /** The heatmap's colour key, drawn in HTML beside the chart so that it wraps on narrow
  * screens (ECharts' own legend is one line, cut off on a phone). */
-export const HEATMAP_LEGEND = HEATMAP_BANDS.map(([lo, hi, color]) => ({
-  color,
-  label: lo == null ? `< ${bound(hi!)}%` : hi == null ? `≥ ${bound(lo)}%` : `${bound(lo)} to ${bound(hi)}%`,
-}));
+export function heatmapLegend(real: boolean) {
+  return heatmapBands(real).map(([lo, hi, color]) => ({
+    color,
+    label: lo == null ? `< ${bound(hi!)}%` : hi == null ? `≥ ${bound(lo)}%` : `${bound(lo)} to ${bound(hi)}%`,
+  }));
+}
 
 /** "5 years 3 months" */
 function heldFor(months: number): string {
@@ -101,9 +104,9 @@ function heldFor(months: number): string {
   return rest === 0 ? part(years, "year") : `${part(years, "year")} ${part(rest, "month")}`;
 }
 
-/** Real CAGR by holding period, a quarter apart (x, left to right), and start quarter
- * (y, the earliest at the top). */
-export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
+/** CAGR (real or nominal) by holding period, a quarter apart (x, left to right), and
+ * start quarter (y, the earliest at the top). */
+export function heatmapOption(heatmap: Backtest["heatmap"], real = true): EChartsOption {
   const data: [number, number, number][] = [];
   heatmap.values.forEach((row, start) =>
     row.forEach((value, held) => {
@@ -158,12 +161,12 @@ export function heatmapOption(heatmap: Backtest["heatmap"]): EChartsOption {
     },
     visualMap: {
       type: "piecewise",
-      pieces: HEATMAP_BANDS.map(([lo, hi, color]) => ({
+      pieces: heatmapBands(real).map(([lo, hi, color]) => ({
         ...(lo == null ? {} : { gte: lo }),
         ...(hi == null ? {} : { lt: hi }),
         color,
       })),
-      show: false, // see HEATMAP_LEGEND
+      show: false, // see heatmapLegend
     },
     series: [
       {
@@ -232,7 +235,7 @@ export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[
   };
 }
 
-/** Real CAGR of every `years`-year window, by the month it ends. */
+/** The CAGR of every `years`-year window, by the month it ends. */
 export function rollingOption(rolling: Backtest["rolling"][number]): EChartsOption {
   const ends = monthsFrom(rolling.first_end, rolling.values.length);
   const years = rolling.years;
@@ -362,7 +365,7 @@ function boxTooltip(boxes: Box[], title: (i: number) => string) {
   };
 }
 
-/** The spread of real CAGRs over every window of the selected length, on a scale fitted
+/** The spread of CAGRs over every window of the selected length, on a scale fitted
  * to that length's windows. */
 export function spreadOption(rolling: Backtest["rolling"], selectedYears: number): EChartsOption {
   const selected = rolling.find((r) => r.years === selectedYears) ?? rolling[rolling.length - 1];

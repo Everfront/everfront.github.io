@@ -1,5 +1,5 @@
 // Client of the PortfolioAnalyzer API (PortfolioAnalyzer/src/portfolio_analyzer/api.py).
-// Results depend only on the API's `version` and the weights, so each is fetched once
+// Results depend only on the API's `version`, the endpoint and the weights, so each is fetched once
 // per page view and kept in memory.
 
 export type Weights = Record<string, number>; // asset id -> whole percent (0 = not held)
@@ -54,6 +54,7 @@ export interface Box {
 export interface Backtest {
   version: string;
   weights: string;
+  inflation_adjusted: boolean; // real returns (after inflation), or nominal
   period: { start: string; end: string; months: number };
   headline: {
     cagr: number;
@@ -122,8 +123,9 @@ export class Api {
     return this.metaPromise;
   }
 
-  backtest(weights: string): Promise<Backtest> {
-    return this.result<Backtest>("backtest", weights);
+  /** Real returns (after inflation) by default; nominal if `real` is false. */
+  backtest(weights: string, real = true): Promise<Backtest> {
+    return this.result<Backtest>(real ? "backtest" : "backtest-nominal", weights);
   }
 
   retirement(weights: string): Promise<Retirement> {
