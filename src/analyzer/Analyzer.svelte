@@ -18,12 +18,14 @@
     heatmapHeight,
     heatmapLegend,
     heatmapOption,
+    setChartTheme,
     rollingOption,
     universeOption,
     withdrawalOption,
   } from "./charts/options";
   import { duration, monthName } from "./format";
   import Headline from "./Headline.svelte";
+  import { shownTheme, THEME_EVENT, type Theme } from "../theme";
   import WeightGrid from "./WeightGrid.svelte";
 
   let { apiBase }: { apiBase: string } = $props();
@@ -52,6 +54,19 @@
   const kind = $derived(backtest?.inflation_adjusted === false ? "nominal" : "real");
   const Kind = $derived(kind === "real" ? "Real" : "Nominal");
   const retirementStale = $derived(retirement?.weights !== canonical);
+
+  // the charts' colours follow the page's theme: options are rebuilt when it changes
+  let theme = $state<Theme>("dark");
+  onMount(() => {
+    const follow = () => {
+      const shown = shownTheme();
+      setChartTheme(shown);
+      theme = shown;
+    };
+    follow();
+    window.addEventListener(THEME_EVENT, follow);
+    return () => window.removeEventListener(THEME_EVENT, follow);
+  });
 
   onMount(() => {
     const hash = new URLSearchParams(location.hash.slice(1));
@@ -105,11 +120,11 @@
   });
   const rolling = $derived(backtest?.rolling[Math.min(rollingYears, windows) - 1] ?? null);
 
-  const heatmap = $derived(backtest ? heatmapOption(backtest.heatmap, backtest.inflation_adjusted) : null);
+  const heatmap = $derived(theme && backtest ? heatmapOption(backtest.heatmap, backtest.inflation_adjusted) : null);
   const legend = $derived(heatmapLegend(backtest?.inflation_adjusted ?? true));
-  const underwater = $derived(backtest && meta ? drawdownOption(backtest.drawdowns, meta.crises) : null);
-  const rollingChart = $derived(rolling ? rollingOption(rolling) : null);
-  const withdrawalChart = $derived(retirement ? withdrawalOption(retirement) : null);
+  const underwater = $derived(theme && backtest && meta ? drawdownOption(backtest.drawdowns, meta.crises) : null);
+  const rollingChart = $derived(theme && rolling ? rollingOption(rolling) : null);
+  const withdrawalChart = $derived(theme && retirement ? withdrawalOption(retirement) : null);
 
   // The universe's clouds: fetched once the section is near the screen (they're the
   // largest response), real or nominal as chosen.
@@ -154,9 +169,9 @@
   const point = $derived(
     backtest && universe && backtest.inflation_adjusted === universe.inflation_adjusted ? backtest.universe : null,
   );
-  const stdChart = $derived(universe ? universeOption(universe.charts.std_cagr, point, assetNames, universeKind) : null);
+  const stdChart = $derived(theme && universe ? universeOption(universe.charts.std_cagr, point, assetNames, universeKind) : null);
   const ulcerChart = $derived(
-    universe ? universeOption(universe.charts.ulcer_baseline15, point, assetNames, universeKind) : null,
+    theme && universe ? universeOption(universe.charts.ulcer_baseline15, point, assetNames, universeKind) : null,
   );
 
   /** "A, B and C" */
@@ -390,7 +405,11 @@
     border-radius: 2px;
   }
   .swatch.cloud {
-    background: linear-gradient(90deg, rgba(147, 161, 161, 0.2), rgba(147, 161, 161, 0.95));
+    background: linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--cloud) 20%, transparent),
+      color-mix(in srgb, var(--cloud) 95%, transparent)
+    );
   }
   .dot {
     width: 9px;
@@ -409,7 +428,7 @@
   .line {
     width: 16px;
     height: 0;
-    border-top: 1.5px solid #c5d0d0;
+    border-top: 1.5px solid var(--text-strong);
   }
   h3 {
     margin: 1.75rem 0 0.25rem;

@@ -1,18 +1,21 @@
-/* Solarized Dark (https://ethanschoonover.com/solarized/), as on the earlier Jekyll site. */
+/* Solarized (https://ethanschoonover.com/solarized/): Dark, as on the earlier Jekyll
+   site, and Light. <html data-theme> says which: the visitor's choice, or the system's
+   setting (Base.astro sets it before the page paints). Without JavaScript: Dark. */
 :root {
   color-scheme: dark;
   --bg: #002b36; /* base03: page and chart surface */
   --bg-alt: #073642; /* base02: cards, inputs, gridlines */
   --line: #0e4654; /* hairlines and axes, one step off the surface */
-  --text-muted: #839496; /* base0: secondary ink (axis labels, captions) */
+  --text-muted: #839496; /* secondary ink (axis labels, captions) */
   --text: #91a0a1; /* body text */
   --text-strong: #c5d0d0; /* headings and figures */
   --link: #469edd;
+  --gray: #586e75; /* base01 */
+  --cloud: #93a1a1; /* the universe's density maps, at varying opacity */
   --blue: #268bd2;
   --red: #dc322f;
   --yellow: #b58900;
   --orange: #cb4b16;
-  --gray: #586e75; /* base01 */
 
   --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -133,6 +136,19 @@ th {
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #fdf6e3; /* base3 */
+  --bg-alt: #eee8d5; /* base2 */
+  --line: #ddd6c1;
+  --text-muted: #586e75;
+  --text: #4c6068;
+  --text-strong: #073642;
+  --link: #1f6fb2;
+  --gray: #93a1a1; /* base1 */
+  --cloud: #586e75;
 }
 
 :focus-visible {

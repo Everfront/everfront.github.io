@@ -1,34 +1,71 @@
 // ECharts options for the analyzer's charts, from API results. Colors follow the site's
-// Solarized Dark palette: blue for gains, red for losses (validated as a pair against
-// the #002b36 surface), gray for the neutral middle and for whatever isn't selected.
+// Solarized palette, Dark or Light (setChartTheme): blue for gains, red for losses
+// (validated as a pair against both surfaces), gray for the neutral middle and for
+// whatever isn't selected. The marks' blue and red are the same in both themes.
 import type { EChartsOption } from "echarts";
 import type { Backtest, Box, Cloud, Crisis, Retirement, UniversePoint } from "../api";
 import { monthFromIndex, monthIndex, monthName, monthsFrom, pct } from "../format";
 
-export const COLORS = {
-  surface: "#002b36",
-  grid: "#073642",
-  axis: "#0e4654",
-  muted: "#839496",
-  text: "#93a1a1",
-  strong: "#c5d0d0",
+export type Theme = "light" | "dark";
+
+const MARKS = {
   blue: "#268bd2",
   red: "#dc322f",
-  gray: "#586e75",
-  band: "rgba(147, 161, 161, 0.10)", // crisis highlights
   asset: "#dc322f", // single assets on the universe's charts (red, circles, like the drawdowns)
   portfolio: "#268bd2", // the visitor's portfolio there (blue, a diamond, like the rolling returns)
 };
 
+// the same roles as the page's CSS variables in global.css
+const PALETTES = {
+  dark: {
+    ...MARKS,
+    surface: "#002b36",
+    grid: "#073642",
+    axis: "#0e4654",
+    muted: "#839496",
+    text: "#93a1a1",
+    strong: "#c5d0d0",
+    gray: "#586e75",
+    band: "rgba(147, 161, 161, 0.10)", // crisis highlights
+    cloud: "147, 161, 161", // the universe's density maps, as rgb() components
+    tooltip: "#073642",
+  },
+  light: {
+    ...MARKS,
+    surface: "#fdf6e3",
+    grid: "#eee8d5",
+    axis: "#d6cfb9",
+    muted: "#586e75",
+    text: "#4c6068",
+    strong: "#073642",
+    gray: "#93a1a1",
+    band: "rgba(88, 110, 117, 0.07)",
+    cloud: "88, 110, 117",
+    tooltip: "#eee8d5",
+  },
+};
+
+/** The current theme's colours; options built after setChartTheme use the new ones. */
+export const COLORS = { ...PALETTES.dark };
+
+export function setChartTheme(theme: Theme) {
+  Object.assign(COLORS, PALETTES[theme]);
+  Object.assign(tooltip, tooltipStyle());
+}
+
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
-const tooltip = {
-  backgroundColor: "#073642",
-  borderColor: "#0e4654",
-  textStyle: { color: COLORS.strong, fontFamily: FONT, fontSize: 13 },
-  extraCssText: "border-radius: 6px; box-shadow: none;",
-  confine: true, // kept inside the chart, so never off a phone's screen
-};
+function tooltipStyle() {
+  return {
+    backgroundColor: COLORS.tooltip,
+    borderColor: COLORS.axis,
+    textStyle: { color: COLORS.strong, fontFamily: FONT, fontSize: 13 },
+    extraCssText: "border-radius: 6px; box-shadow: none;",
+    confine: true, // kept inside the chart, so never off a phone's screen
+  };
+}
+
+const tooltip = tooltipStyle();
 
 function base(): EChartsOption {
   return {
@@ -480,7 +517,7 @@ export const CLOUD_LABELS: Record<Cloud["x"] | Cloud["y"], string> = {
  * portfolios stay visible, and the dense core stands out from the fringes. */
 function density(count: number, most: number): string {
   const alpha = 0.1 + 0.85 * Math.sqrt(count / most);
-  return `rgba(147, 161, 161, ${alpha.toFixed(3)})`;
+  return `rgba(${COLORS.cloud}, ${alpha.toFixed(3)})`;
 }
 
 /** An axis range widened to whole ticks of a round step (1, 2, 2.5, 5 or 10 points),
