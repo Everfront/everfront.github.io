@@ -278,15 +278,25 @@ export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[
 /**
  * The CAGR of every `years`-year window: on the left, a box plot of their spread; on the
  * right, a bar for each window by the month it ends. Both share one y scale (including
- * 0, which the bars start from), so a bar can be read against the box.
+ * 0, which the bars start from), so a bar can be read against the box. For windows of
+ * `fixedFrom` years or more the scale covers all of those windows' returns, so it stays
+ * put as the slider moves among them; shorter windows' returns vary much more, so their
+ * scale fits each.
  */
-export function rollingOption(rolling: Backtest["rolling"][number]): EChartsOption {
+export function rollingOption(
+  all: Backtest["rolling"],
+  rolling: Backtest["rolling"][number],
+  fixedFrom: number,
+): EChartsOption {
   const ends = monthsFrom(rolling.first_end, rolling.values.length);
   const years = rolling.years;
   const box = rolling.box;
+  const scaled = years >= fixedFrom ? all.filter((r) => r.years >= fixedFrom) : [rolling];
+  const low = Math.min(...scaled.map((r) => r.box.min));
+  const high = Math.max(...scaled.map((r) => r.box.max));
   // room above the best and below the worst for their labels
-  const pad = 0.08 * (box.max - box.min);
-  const range = niceRange(Math.min(0, box.min - pad), Math.max(0, box.max + pad));
+  const pad = 0.08 * (high - low);
+  const range = niceRange(Math.min(0, low - pad), Math.max(0, high + pad));
   const boxWidth = 150; // the box (48px) with its labels either side
   const gap = 12;
   const title = `${years}-year windows (${box.count})`;

@@ -44,6 +44,8 @@
   let error = $state<string | null>(null);
   let real = $state(true); // real returns (after inflation) or nominal; retirements are always real
   let rollingYears = $state(10);
+  // windows this long or longer share one y scale on the rolling returns chart
+  let fixedFrom = $state(10);
 
   const canonical = $derived(canonicalWeights(weights));
   const total = $derived(Object.values(weights).reduce((sum, w) => sum + (w || 0), 0));
@@ -117,13 +119,14 @@
   const windows = $derived(backtest?.rolling.length ?? 20);
   $effect(() => {
     if (rollingYears > windows) rollingYears = windows;
+    if (fixedFrom > windows) fixedFrom = windows;
   });
   const rolling = $derived(backtest?.rolling[Math.min(rollingYears, windows) - 1] ?? null);
 
   const heatmap = $derived(theme && backtest ? heatmapOption(backtest.heatmap, backtest.inflation_adjusted) : null);
   const legend = $derived(heatmapLegend(backtest?.inflation_adjusted ?? true));
   const underwater = $derived(theme && backtest && meta ? drawdownOption(backtest.drawdowns, meta.crises) : null);
-  const rollingChart = $derived(theme && rolling ? rollingOption(rolling) : null);
+  const rollingChart = $derived(theme && backtest && rolling ? rollingOption(backtest.rolling, rolling, fixedFrom) : null);
   const withdrawalChart = $derived(theme && retirement ? withdrawalOption(retirement) : null);
 
   // The universe's clouds: fetched once the section is near the screen (they're the
@@ -258,11 +261,20 @@
         <span>Window: <strong>{rollingYears} year{rollingYears === 1 ? "" : "s"}</strong></span>
         <input type="range" min="1" max={windows} step="1" bind:value={rollingYears} />
       </label>
+      <details class="settings">
+        <summary>Chart settings</summary>
+        <label class="slider">
+          <span>Same scale from: <strong>{fixedFrom} year{fixedFrom === 1 ? "" : "s"}</strong></span>
+          <input type="range" min="1" max={windows} step="1" bind:value={fixedFrom} />
+        </label>
+        <p class="muted hint">Windows this long or longer share one y scale; shorter ones each fit their own.</p>
+      </details>
       {#if rolling}
         <p class="muted caption">
           The yearly {kind} return of all {rolling.box.count} overlapping {rollingYears}-year windows. Right: each
           window, by the month it ends. Left: their spread. The box spans the 25th to 75th percentile with the median
-          inside, the whiskers the 5th to 95th, the dots the worst and best.
+          inside, the whiskers the 5th to 95th, the dots the worst and best. Windows of {fixedFrom} years or more share
+          one scale, so you can compare them as you move the slider.
         </p>
       {/if}
       <Chart option={rollingChart} height={340} stale={backtestStale} label="Rolling {rollingYears}-year {kind} yearly returns: a box plot of their spread beside a bar chart by end month" />
@@ -455,5 +467,24 @@
     flex: 1;
     max-width: 420px;
     accent-color: var(--blue);
+  }
+  .settings {
+    margin: 0 0 0.5rem;
+    font-size: 0.9rem;
+  }
+  .settings summary {
+    width: fit-content;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .settings summary:hover {
+    color: var(--text);
+  }
+  .settings[open] summary {
+    margin-bottom: 0.25rem;
+  }
+  .settings .hint {
+    margin: 0;
+    font-size: 0.85rem;
   }
 </style>
