@@ -237,30 +237,69 @@ export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[
   };
 }
 
-/** The CAGR of every `years`-year window, by the month it ends. */
+/**
+ * The CAGR of every `years`-year window: on the left, a box plot of their spread; on the
+ * right, a bar for each window by the month it ends. Both share one y scale (including
+ * 0, which the bars start from), so a bar can be read against the box.
+ */
 export function rollingOption(rolling: Backtest["rolling"][number]): EChartsOption {
   const ends = monthsFrom(rolling.first_end, rolling.values.length);
   const years = rolling.years;
-  return {
+  const box = rolling.box;
+  // room above the best and below the worst for their labels
+  const pad = 0.08 * (box.max - box.min);
+  const range = niceRange(Math.min(0, box.min - pad), Math.max(0, box.max + pad));
+  const boxWidth = 150; // the box (48px) with its labels either side
+  const gap = 12;
+  const title = `${years}-year windows (${box.count})`;
+  const yAxis = (index: number) => ({
+    ...valueAxis((v) => pct(v, 0)),
+    ...range,
+    gridIndex: index,
+    axisLabel: { color: COLORS.muted, formatter: (v: number) => pct(v, 0), show: index === 0 },
+  });
+  const option: EChartsOption = {
     ...base(),
-    grid: { left: 52, right: 12, top: 12, bottom: 28 },
+    grid: [
+      { left: 52, width: boxWidth, top: 28, bottom: 28 },
+      { left: 52 + boxWidth + gap, right: 12, top: 28, bottom: 28 },
+    ],
     tooltip: {
       ...tooltip,
       trigger: "axis",
-      axisPointer: { type: "line", lineStyle: { color: COLORS.muted, width: 1 } },
       formatter: (params: any) => {
-        const p = Array.isArray(params) ? params[0] : params;
+        const list = Array.isArray(params) ? params : [params];
+        if (list.some((p) => p.seriesType === "boxplot")) return boxTable(box, title);
+        const p = list.find((q) => q.seriesType === "bar") ?? list[0];
         const from = monthName(monthFromIndex(monthIndex(p.name) - 12 * years));
         return `<b>${pct(p.value, 2)}</b> a year<br/><span style="color:${COLORS.muted}">${years} year${
           years === 1 ? "" : "s"
         } from ${from} to ${monthName(p.name)}</span>`;
       },
     },
-    xAxis: monthAxis(ends),
-    yAxis: valueAxis((v) => pct(v, 0)),
+    xAxis: [
+      {
+        type: "category",
+        gridIndex: 0,
+        data: [title],
+        axisLine: { lineStyle: { color: COLORS.axis } },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        axisPointer: { type: "none" },
+      },
+      {
+        ...monthAxis(ends),
+        gridIndex: 1,
+        axisPointer: { type: "line", lineStyle: { color: COLORS.muted, width: 1 } },
+      },
+    ],
+    yAxis: [yAxis(0), yAxis(1)],
     series: [
+      ...boxSeries([box], 0),
       {
         type: "bar",
+        xAxisIndex: 1,
+        yAxisIndex: 1,
         barCategoryGap: "15%",
         data: rolling.values.map((value) => ({
           value,
@@ -269,16 +308,50 @@ export function rollingOption(rolling: Backtest["rolling"][number]): EChartsOpti
       },
     ],
   };
+  // on a phone, a narrower box with only the median labelled (left of it; the tooltip
+  // has the whisker ends), and fewer years labelled under the bars
+  const narrow = 72;
+  const span = ends.length / 12;
+  const step = [1, 2, 5, 10].find((s) => span / s <= 4) ?? 20;
+  return {
+    baseOption: option,
+    media: [
+      {
+        query: { maxWidth: 560 },
+        option: {
+          grid: [
+            { left: 44, width: narrow },
+            { left: 44 + narrow + gap, right: 8 },
+          ],
+          xAxis: [
+            {},
+            {
+              axisLabel: {
+                interval: (_: number, value: string) => value.endsWith("-01") && Number(value.slice(0, 4)) % step === 0,
+              },
+            },
+          ],
+          // in boxSeries' order: box, worst, best, median, 95th, 5th
+          series: [
+            { boxWidth: [12, 28] },
+            {},
+            {},
+            { label: { position: "left", distance: 18 } },
+            { label: { show: false } },
+            { label: { show: false } },
+          ] as any,
+        },
+      },
+    ],
+  };
 }
 
 /**
- * Vertical box plots, one column per box: the box spans the 25th to 75th percentile with
- * the median inside, whiskers the 5th to 95th, dots the worst and best. The scale fits
- * the data shown. The values of the worst, 5th percentile, median, 95th percentile and
- * best are labelled on the chart; the tooltip names every percentile.
+ * A box plot's series on the given grid: the box (25th to 75th percentile, median
+ * inside, whiskers 5th to 95th), dots for the worst and best, and labels for the worst,
+ * best, median and whisker ends. Series order: box, worst, best, median, 95th, 5th.
  */
-function boxesOption(boxes: Box[], names: string[], title: (i: number) => string): EChartsOption {
-  const bottom = names.length > 1 ? 58 : 28;
+function boxSeries(boxes: Box[], gridIndex: number): any[] {
   // the median's value sits right of the box (up to 48px wide) and the whisker ends'
   // values left of it, so they never collide however short the box; the worst and best
   // dots' labels sit below and above them
@@ -297,9 +370,36 @@ function boxesOption(boxes: Box[], names: string[], title: (i: number) => string
     itemStyle: { color: COLORS.blue, borderColor: COLORS.surface, borderWidth: 2 },
     label: label(position),
     data: boxes.map((b, i) => [i, pick(b)]),
+    xAxisIndex: gridIndex,
+    yAxisIndex: gridIndex,
     tooltip: { show: false },
     z: 3,
   });
+  return [
+    {
+      type: "boxplot",
+      xAxisIndex: gridIndex,
+      yAxisIndex: gridIndex,
+      boxWidth: [16, 48],
+      itemStyle: { color: `${COLORS.blue}33`, borderColor: COLORS.blue, borderWidth: 1.5 },
+      data: boxes.map((b) => [b.p5, b.p25, b.p50, b.p75, b.p95]),
+    },
+    marks((b) => b.min, "bottom", 8),
+    marks((b) => b.max, "top", 8),
+    { ...marks((b) => b.p50, "right", 0), z: 4 },
+    { ...marks((b) => b.p95, "left", 0), z: 4 },
+    { ...marks((b) => b.p5, "left", 0), z: 4 },
+  ];
+}
+
+/**
+ * Vertical box plots, one column per box: the box spans the 25th to 75th percentile with
+ * the median inside, whiskers the 5th to 95th, dots the worst and best. The scale fits
+ * the data shown. The values of the worst, 5th percentile, median, 95th percentile and
+ * best are labelled on the chart; the tooltip names every percentile.
+ */
+function boxesOption(boxes: Box[], names: string[], title: (i: number) => string): EChartsOption {
+  const bottom = names.length > 1 ? 58 : 28;
   const option: EChartsOption = {
     ...base(),
     // room above the best and below the worst for their labels, and for the names
@@ -315,19 +415,7 @@ function boxesOption(boxes: Box[], names: string[], title: (i: number) => string
       axisLabel: { color: COLORS.strong, fontSize: 15, show: names.length > 1, margin: 28, interval: 0 },
     },
     yAxis: { ...valueAxis((v) => pct(v, 1)), scale: true },
-    series: [
-      {
-        type: "boxplot",
-        boxWidth: [16, 48],
-        itemStyle: { color: `${COLORS.blue}33`, borderColor: COLORS.blue, borderWidth: 1.5 },
-        data: boxes.map((b) => [b.p5, b.p25, b.p50, b.p75, b.p95]),
-      },
-      marks((b) => b.min, "bottom", 8),
-      marks((b) => b.max, "top", 8),
-      { ...marks((b) => b.p50, "right", 0), z: 4 },
-      { ...marks((b) => b.p95, "left", 0), z: 4 },
-      { ...marks((b) => b.p5, "left", 0), z: 4 },
-    ],
+    series: boxSeries(boxes, 0),
   };
   // on a phone, a name is wider than its share of the chart: break it after the first word
   return {
@@ -344,38 +432,29 @@ function boxesOption(boxes: Box[], names: string[], title: (i: number) => string
   };
 }
 
+/** A box's percentiles as a tooltip table, under a title. */
+function boxTable(b: Box, title: string): string {
+  const row = (label: string, value: number) =>
+    `<tr><td style="padding:0 12px 0 0;color:${COLORS.muted}">${label}</td><td style="text-align:right"><b>${pct(value, 2)}</b></td></tr>`;
+  return (
+    `<div style="margin-bottom:4px">${title}</div><table>` +
+    row("Best", b.max) +
+    row("95th percentile", b.p95) +
+    row("75th percentile", b.p75) +
+    row("Median", b.p50) +
+    row("25th percentile", b.p25) +
+    row("5th percentile", b.p5) +
+    row("Worst", b.min) +
+    `</table>`
+  );
+}
+
 function boxTooltip(boxes: Box[], title: (i: number) => string) {
   return {
     ...tooltip,
     trigger: "item" as const,
-    formatter: (p: any) => {
-      const b = boxes[p.dataIndex];
-      const row = (label: string, value: number) =>
-        `<tr><td style="padding:0 12px 0 0;color:${COLORS.muted}">${label}</td><td style="text-align:right"><b>${pct(value, 2)}</b></td></tr>`;
-      return (
-        `<div style="margin-bottom:4px">${title(p.dataIndex)}</div><table>` +
-        row("Best", b.max) +
-        row("95th percentile", b.p95) +
-        row("75th percentile", b.p75) +
-        row("Median", b.p50) +
-        row("25th percentile", b.p25) +
-        row("5th percentile", b.p5) +
-        row("Worst", b.min) +
-        `</table>`
-      );
-    },
+    formatter: (p: any) => boxTable(boxes[p.dataIndex], title(p.dataIndex)),
   };
-}
-
-/** The spread of CAGRs over every window of the selected length, on a scale fitted
- * to that length's windows. */
-export function spreadOption(rolling: Backtest["rolling"], selectedYears: number): EChartsOption {
-  const selected = rolling.find((r) => r.years === selectedYears) ?? rolling[rolling.length - 1];
-  return boxesOption(
-    [selected.box],
-    [`${selected.years} years`],
-    () => `${selected.years}-year windows (${selected.box.count})`,
-  );
 }
 
 export const WITHDRAWAL_LABELS = ["Safe withdrawal rate", "Perpetual withdrawal rate"];

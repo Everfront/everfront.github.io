@@ -19,7 +19,6 @@
     heatmapLegend,
     heatmapOption,
     rollingOption,
-    spreadOption,
     universeOption,
     withdrawalOption,
   } from "./charts/options";
@@ -43,7 +42,6 @@
   let error = $state<string | null>(null);
   let real = $state(true); // real returns (after inflation) or nominal; retirements are always real
   let rollingYears = $state(10);
-  let spreadYears = $state(10);
 
   const canonical = $derived(canonicalWeights(weights));
   const total = $derived(Object.values(weights).reduce((sum, w) => sum + (w || 0), 0));
@@ -104,16 +102,13 @@
   const windows = $derived(backtest?.rolling.length ?? 20);
   $effect(() => {
     if (rollingYears > windows) rollingYears = windows;
-    if (spreadYears > windows) spreadYears = windows;
   });
   const rolling = $derived(backtest?.rolling[Math.min(rollingYears, windows) - 1] ?? null);
-  const spread = $derived(backtest?.rolling[Math.min(spreadYears, windows) - 1] ?? null);
 
   const heatmap = $derived(backtest ? heatmapOption(backtest.heatmap, backtest.inflation_adjusted) : null);
   const legend = $derived(heatmapLegend(backtest?.inflation_adjusted ?? true));
   const underwater = $derived(backtest && meta ? drawdownOption(backtest.drawdowns, meta.crises) : null);
   const rollingChart = $derived(rolling ? rollingOption(rolling) : null);
-  const spreadChart = $derived(backtest ? spreadOption(backtest.rolling, spreadYears) : null);
   const withdrawalChart = $derived(retirement ? withdrawalOption(retirement) : null);
 
   // The universe's clouds: fetched once the section is near the screen (they're the
@@ -248,23 +243,14 @@
         <span>Window: <strong>{rollingYears} year{rollingYears === 1 ? "" : "s"}</strong></span>
         <input type="range" min="1" max={windows} step="1" bind:value={rollingYears} />
       </label>
-      <p class="muted caption">The yearly {kind} return of every {rollingYears}-year window, by the month it ends.</p>
-      <Chart option={rollingChart} height={300} stale={backtestStale} label="Bar chart of rolling {rollingYears}-year {kind} returns by end month" />
-    </section>
-
-    <section aria-labelledby="spread-heading">
-      <h2 id="spread-heading">Spread of {spreadYears}-year {kind} returns</h2>
-      <label class="slider">
-        <span>Window: <strong>{spreadYears} year{spreadYears === 1 ? "" : "s"}</strong></span>
-        <input type="range" min="1" max={windows} step="1" bind:value={spreadYears} />
-      </label>
-      {#if spread}
+      {#if rolling}
         <p class="muted caption">
-          The yearly {kind} returns of all {spread.box.count} overlapping {spreadYears}-year windows. The box spans the
-          25th to 75th percentile with the median inside, the whiskers the 5th to 95th, the dots the worst and best.
+          The yearly {kind} return of all {rolling.box.count} overlapping {rollingYears}-year windows. Right: each
+          window, by the month it ends. Left: their spread. The box spans the 25th to 75th percentile with the median
+          inside, the whiskers the 5th to 95th, the dots the worst and best.
         </p>
       {/if}
-      <Chart option={spreadChart} height={340} stale={backtestStale} label="Box plot of {spreadYears}-year {kind} yearly returns" />
+      <Chart option={rollingChart} height={340} stale={backtestStale} label="Rolling {rollingYears}-year {kind} yearly returns: a box plot of their spread beside a bar chart by end month" />
     </section>
   {/if}
 
