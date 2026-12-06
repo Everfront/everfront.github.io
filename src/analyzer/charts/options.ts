@@ -16,8 +16,8 @@ export const COLORS = {
   red: "#dc322f",
   gray: "#586e75",
   band: "rgba(147, 161, 161, 0.10)", // crisis highlights
-  asset: "#268bd2", // single assets on the universe's charts (blue, circles)
-  portfolio: "#b58900", // the visitor's portfolio there (yellow, a diamond); validated as a pair
+  asset: "#dc322f", // single assets on the universe's charts (red, circles, like the drawdowns)
+  portfolio: "#268bd2", // the visitor's portfolio there (blue, a diamond, like the rolling returns)
 };
 
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
@@ -27,6 +27,7 @@ const tooltip = {
   borderColor: "#0e4654",
   textStyle: { color: COLORS.strong, fontFamily: FONT, fontSize: 13 },
   extraCssText: "border-radius: 6px; box-shadow: none;",
+  confine: true, // kept inside the chart, so never off a phone's screen
 };
 
 function base(): EChartsOption {
@@ -492,8 +493,8 @@ function niceRange(low: number, high: number): { min: number; max: number; inter
 
 /**
  * The universe on one risk-vs-return chart: a density map of every portfolio (gray), its
- * frontier (a line), each asset on its own (blue circles, named on hover) and the
- * visitor's portfolio (a yellow diamond), if it can be placed.
+ * frontier (a line), each asset on its own (red circles, named on hover) and the
+ * visitor's portfolio (a blue diamond), if it can be placed.
  */
 export function universeOption(
   cloud: Cloud,

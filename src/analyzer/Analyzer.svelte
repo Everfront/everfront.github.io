@@ -275,7 +275,7 @@
         Every portfolio of up to {u.max_assets} of the {u.assets.length} assets with history since 1999, in 10% steps,
         measured over the months they share ({monthName(u.period.start)} to {monthName(u.period.end)}) with the same
         taxes and costs. Gray shows where the portfolios lie, darker where there are more. The line is the frontier:
-        no portfolio has a higher return for the same or less risk. Hover over a blue dot to see its asset.
+        no portfolio has a higher return for the same or less risk. Hover over a red dot to see its asset.
       </p>
       <ul class="legend" aria-label="Key">
         <li><span class="swatch cloud"></span>Portfolios</li>
@@ -398,12 +398,12 @@
   }
   .dot.asset {
     border-radius: 50%;
-    background: #268bd2;
+    background: var(--red);
   }
   .dot.diamond {
     width: 10px;
     height: 10px;
-    background: #b58900;
+    background: var(--blue);
     transform: rotate(45deg) scale(0.85);
   }
   .line {
