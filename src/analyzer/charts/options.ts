@@ -101,18 +101,29 @@ function monthAxis(months: string[]) {
 }
 
 // Heatmap colours by band of CAGR: red for losses, blue for gains, light near zero and
-// darker towards the extremes. Bands are 3 points wide for real returns and 5 for
-// nominal ones (not adjusted for inflation, so they run higher). Fixed bands, so the same
-// colour means the same return for every portfolio.
-const HEATMAP_COLORS = ["#7a1716", "#b82a27", "#e2675f", "#f3b2aa", "#b5d8f3", "#6bb2e8", "#2582c6", "#13517f"];
+// darker towards the extremes. Bands are 3 points wide for real returns (bounds at 0,
+// ±3, ±6, ±9, ±12%) and 5 for nominal ones (0, ±5, ..., ±20%; not adjusted for
+// inflation, so they run higher). Fixed bands, so the same colour means the same return
+// for every portfolio. Each side's five steps are even in OKLab lightness (about 0.11
+// apart), from the same lightest and darkest colours as before.
+const HEATMAP_COLORS = [
+  "#7a1716", "#a82523", "#cd4b44", "#e77b72", "#f3b2aa",
+  "#b5d8f3", "#7ebceb", "#4a9ad7", "#2075b4", "#13517f",
+];
 const HEATMAP_BAND_WIDTH = { real: 0.03, nominal: 0.05 };
+const HEATMAP_SIDE = HEATMAP_COLORS.length / 2; // bands on each side of zero
 
 /** [lower bound, upper bound, colour] of each band; null: unbounded. */
 function heatmapBands(real: boolean): [number | null, number | null, string][] {
   const width = real ? HEATMAP_BAND_WIDTH.real : HEATMAP_BAND_WIDTH.nominal;
-  // bounds at -3, -2, ..., 3 widths, rounded so that labels and comparisons are exact
+  // bounds at -4, -3, ..., 4 widths, rounded so that labels and comparisons are exact
   const at = (k: number) => Math.round(k * width * 1000) / 1000;
-  return HEATMAP_COLORS.map((color, i) => [i === 0 ? null : at(i - 4), i === 7 ? null : at(i - 3), color]);
+  const last = HEATMAP_COLORS.length - 1;
+  return HEATMAP_COLORS.map((color, i) => [
+    i === 0 ? null : at(i - HEATMAP_SIDE),
+    i === last ? null : at(i - HEATMAP_SIDE + 1),
+    color,
+  ]);
 }
 
 const HEATMAP_ROW_PX = 7; // per start quarter
@@ -164,7 +175,7 @@ export function heatmapOption(heatmap: Backtest["heatmap"], real = true): EChart
       trigger: "item",
       formatter: (p: any) => {
         const [column, start, value] = p.data as [number, number, number];
-        return `<b>${pct(value, 2)}</b> a year<br/><span style="color:${COLORS.muted}">${heldFor(
+        return `<b>${pct(value, 1)}</b> a year<br/><span style="color:${COLORS.muted}">${heldFor(
           held[column],
         )} from ${monthName(starts[start])}</span>`;
       },
@@ -320,7 +331,7 @@ export function rollingOption(
         if (list.some((p) => p.seriesType === "boxplot")) return boxTable(box, title);
         const p = list.find((q) => q.seriesType === "bar") ?? list[0];
         const from = monthName(monthFromIndex(monthIndex(p.name) - 12 * years));
-        return `<b>${pct(p.value, 2)}</b> a year<br/><span style="color:${COLORS.muted}">${years} year${
+        return `<b>${pct(p.value, 1)}</b> a year<br/><span style="color:${COLORS.muted}">${years} year${
           years === 1 ? "" : "s"
         } from ${from} to ${monthName(p.name)}</span>`;
       },
@@ -483,7 +494,7 @@ function boxesOption(boxes: Box[], names: string[], title: (i: number) => string
 /** A box's percentiles as a tooltip table, under a title. */
 function boxTable(b: Box, title: string): string {
   const row = (label: string, value: number) =>
-    `<tr><td style="padding:0 12px 0 0;color:${COLORS.muted}">${label}</td><td style="text-align:right"><b>${pct(value, 2)}</b></td></tr>`;
+    `<tr><td style="padding:0 12px 0 0;color:${COLORS.muted}">${label}</td><td style="text-align:right"><b>${pct(value, 1)}</b></td></tr>`;
   return (
     `<div style="margin-bottom:4px">${title}</div><table>` +
     row("Best", b.max) +
@@ -562,9 +573,11 @@ export function universeOption(
   }
   const xLabel = CLOUD_LABELS[cloud.x];
   const yLabel = `${kind === "real" ? "Real" : "Nominal"} ${CLOUD_LABELS[cloud.y]}`;
+  // a cell's range to one decimal; cells are narrower than that, so both ends are often the same
+  const span = (lo: number, hi: number) => (pct(lo, 1) === pct(hi, 1) ? pct(lo, 1) : `${pct(lo, 1)} to ${pct(hi, 1)}`);
   const values = (x: number, y: number) =>
     `<span style="color:${COLORS.muted}">${xLabel}</span> <b>${pct(x, 1)}</b><br/>` +
-    `<span style="color:${COLORS.muted}">${yLabel}</span> <b>${pct(y, 2)}</b>`;
+    `<span style="color:${COLORS.muted}">${yLabel}</span> <b>${pct(y, 1)}</b>`;
   const mine = point && point[cloud.x] != null && point[cloud.y] != null ? [point[cloud.x]!, point[cloud.y]!] : null;
   // the axes cover the cloud, and the portfolio if it lies outside it
   const fit = (low: number, high: number, value: number | undefined) =>
@@ -616,8 +629,8 @@ export function universeOption(
             const [x, y, count] = p.data as [number, number, number];
             return (
               `<b>${count.toLocaleString("en-IN")} portfolio${count === 1 ? "" : "s"}</b><br/>` +
-              `<span style="color:${COLORS.muted}">${xLabel} ${pct(x - dx / 2, 1)} to ${pct(x + dx / 2, 1)}<br/>` +
-              `${yLabel} ${pct(y - dy / 2, 2)} to ${pct(y + dy / 2, 2)}</span>`
+              `<span style="color:${COLORS.muted}">${xLabel} ${span(x - dx / 2, x + dx / 2)}<br/>` +
+              `${yLabel} ${span(y - dy / 2, y + dy / 2)}</span>`
             );
           },
         },

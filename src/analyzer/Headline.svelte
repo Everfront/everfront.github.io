@@ -93,12 +93,12 @@
     <h3>Retirement <span>{s.retirement_years} years</span></h3>
     <div class="tile">
       <span class="label">Safe withdrawal rate</span>
-      <span class="value">{pct(retirement?.safe, 2)}</span>
+      <span class="value">{pct(retirement?.safe, 1)}</span>
       <span class="note">lasts the whole retirement in {100 - s.reported_percentile}% of simulations</span>
     </div>
     <div class="tile">
       <span class="label">Perpetual withdrawal rate</span>
-      <span class="value">{pct(retirement?.perpetual, 2)}</span>
+      <span class="value">{pct(retirement?.perpetual, 1)}</span>
       <span class="note">keeps the real value of the portfolio in {100 - s.reported_percentile}% of simulations</span>
     </div>
   </div>
