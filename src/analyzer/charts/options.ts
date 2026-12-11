@@ -28,6 +28,10 @@ const PALETTES = {
     gray: "#586e75",
     band: "rgba(147, 161, 161, 0.10)", // crisis highlights
     cloud: "147, 161, 161", // the universe's density maps, as rgb() components
+    // the assets in a portfolio of more than one, on the universe's charts: a green, one step per
+    // theme, validated with the blue and red on each surface (colour-blind ΔE >= 8, contrast >= 3:1;
+    // no yellow does both on the light surface)
+    held: "#30ba72",
     tooltip: "#073642",
   },
   light: {
@@ -41,6 +45,7 @@ const PALETTES = {
     gray: "#93a1a1",
     band: "rgba(88, 110, 117, 0.07)",
     cloud: "88, 110, 117",
+    held: "#008454",
     tooltip: "#eee8d5",
   },
 };
@@ -552,13 +557,15 @@ function niceRange(low: number, high: number): { min: number; max: number; inter
 /**
  * The universe on one risk-vs-return chart: a density map of every portfolio (gray), its
  * frontier (a line), each asset on its own (red circles, named on hover) and the
- * visitor's portfolio (a blue diamond), if it can be placed.
+ * visitor's portfolio (a blue diamond), if it can be placed. When the portfolio holds more than
+ * one asset, those assets are green circles (`held`: id to weight in %).
  */
 export function universeOption(
   cloud: Cloud,
   point: UniversePoint | null,
   assetNames: Record<string, string>,
   kind: "real" | "nominal",
+  held: Record<string, number> = {},
 ): EChartsOption {
   const [x0, x1] = cloud.x_range;
   const [y0, y1] = cloud.y_range;
@@ -584,7 +591,12 @@ export function universeOption(
     niceRange(value == null ? low : Math.min(low, value), value == null ? high : Math.max(high, value));
   const xRange = fit(x0, x1, mine?.[0]);
   const yRange = fit(y0, y1, mine?.[1]);
-  const assets = Object.entries(cloud.assets).map(([id, [x, y]]) => ({ name: assetNames[id] ?? id, value: [x, y] }));
+  const highlight = Object.values(held).filter((w) => w > 0).length > 1;
+  const isHeld = (id: string) => highlight && (held[id] ?? 0) > 0;
+  const toPoint = ([id, [x, y]]: [string, [number, number]]) => ({ name: assetNames[id] ?? id, id, value: [x, y] });
+  const entries = Object.entries(cloud.assets) as [string, [number, number]][];
+  const assets = entries.filter(([id]) => !isHeld(id)).map(toPoint);
+  const mineAssets = entries.filter(([id]) => isHeld(id)).map(toPoint);
   return {
     ...base(),
     grid: { left: 56, right: 16, top: 16, bottom: 52 },
@@ -653,6 +665,20 @@ export function universeOption(
         itemStyle: { color: COLORS.asset, borderColor: COLORS.surface, borderWidth: 2 },
         emphasis: { scale: 1.4 },
         tooltip: { formatter: (p: any) => `<b>${p.name}</b><br/>${values(p.value[0], p.value[1])}` },
+      },
+      {
+        type: "scatter",
+        data: mineAssets,
+        z: 3,
+        symbol: "circle",
+        symbolSize: 9,
+        itemStyle: { color: COLORS.held, borderColor: COLORS.surface, borderWidth: 2 },
+        emphasis: { scale: 1.4 },
+        tooltip: {
+          formatter: (p: any) =>
+            `<b>${p.name}</b><br/><span style="color:${COLORS.muted}">${held[p.data.id]}% of your portfolio</span><br/>` +
+            values(p.value[0], p.value[1]),
+        },
       },
       {
         type: "scatter",

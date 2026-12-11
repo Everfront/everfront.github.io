@@ -12,6 +12,7 @@
   --link: #469edd;
   --gray: #586e75; /* base01 */
   --cloud: #93a1a1; /* the universe's density maps, at varying opacity */
+  --held: #30ba72; /* the assets in the visitor's portfolio there (one green step per theme) */
   --blue: #268bd2;
   --red: #dc322f;
   --yellow: #b58900;
@@ -149,6 +150,7 @@ th {
   --link: #1f6fb2;
   --gray: #93a1a1; /* base1 */
   --cloud: #586e75;
+  --held: #008454;
 }
 
 :focus-visible {

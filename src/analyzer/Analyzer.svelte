@@ -172,9 +172,9 @@
   const point = $derived(
     backtest && universe && backtest.inflation_adjusted === universe.inflation_adjusted ? backtest.universe : null,
   );
-  const stdChart = $derived(theme && universe ? universeOption(universe.charts.std_cagr, point, assetNames, universeKind) : null);
+  const stdChart = $derived(theme && universe ? universeOption(universe.charts.std_cagr, point, assetNames, universeKind, weights) : null);
   const ulcerChart = $derived(
-    theme && universe ? universeOption(universe.charts.ulcer_baseline15, point, assetNames, universeKind) : null,
+    theme && universe ? universeOption(universe.charts.ulcer_baseline15, point, assetNames, universeKind, weights) : null,
   );
 
   /** "A, B and C" */
@@ -302,11 +302,14 @@
         Every portfolio of up to {u.max_assets} of the {u.assets.length} assets with history since 1999, in 10% steps,
         measured over the months they share ({monthName(u.period.start)} to {monthName(u.period.end)}) with the same
         taxes and costs. Gray shows where the portfolios lie, darker where there are more. The line is the frontier:
-        no portfolio has a higher return for the same or less risk. Hover over a red dot to see its asset.
+        no portfolio has a higher return for the same or less risk. Hover over a dot to see its asset.
       </p>
       <ul class="legend" aria-label="Key">
         <li><span class="swatch cloud"></span>Portfolios</li>
         <li><span class="dot asset"></span>Each asset on its own</li>
+        {#if held > 1}
+          <li><span class="dot held"></span>Assets in your portfolio</li>
+        {/if}
         <li><span class="dot diamond"></span>Your portfolio</li>
         <li><span class="line"></span>Frontier</li>
       </ul>
@@ -430,6 +433,10 @@
   .dot.asset {
     border-radius: 50%;
     background: var(--red);
+  }
+  .dot.held {
+    border-radius: 50%;
+    background: var(--held);
   }
   .dot.diamond {
     width: 10px;
