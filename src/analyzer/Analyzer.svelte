@@ -1,7 +1,8 @@
 <script lang="ts">
-  // The portfolio analyzer: weights in, headline numbers and charts out. Results come
-  // from the API (see api.ts); sliders only re-slice results already here.
-  import { onMount } from "svelte";
+  // The portfolio analyzer: weights in, headline numbers and charts out, for one portfolio
+  // or up to three side by side (tabs). Results come from the API (see api.ts); sliders
+  // only re-slice results already here.
+  import { onMount, tick } from "svelte";
   import {
     Api,
     canonicalWeights,
@@ -14,16 +15,25 @@
   } from "./api";
   import Chart from "./charts/Chart.svelte";
   import {
+    COLORS,
+    commonHeatmap,
+    drawdownCompareOption,
     drawdownOption,
     heatmapHeight,
     heatmapLegend,
     heatmapOption,
-    setChartTheme,
+    heatmapRowsHeight,
+    rollingCompareOption,
     rollingOption,
+    setChartTheme,
     universeOption,
+    withdrawalCompareHeight,
+    withdrawalCompareOption,
     withdrawalOption,
   } from "./charts/options";
+  import CompareTable from "./CompareTable.svelte";
   import { duration, monthName } from "./format";
+  import HeatmapCompare from "./HeatmapCompare.svelte";
   import Headline from "./Headline.svelte";
   import { shownTheme, THEME_EVENT, type Theme } from "../theme";
   import WeightGrid from "./WeightGrid.svelte";
@@ -32,30 +42,116 @@
 
   const DEFAULT_WEIGHTS = "crisil_10y_gilt:40,nifty50_tri:60";
   const DEBOUNCE_MS = 150;
+  const LETTERS = ["A", "B", "C"];
+  const MAX_PORTFOLIOS = LETTERS.length;
+  const NAME_LENGTH = 32;
+
+  // A portfolio: its slot (0-2) gives its letter, its default name and its colours in every
+  // chart, and stays when another portfolio is removed.
+  interface Entry {
+    slot: number;
+    name: string;
+    named: boolean; // the visitor named it (a preset then doesn't rename it)
+    weights: Weights;
+  }
+  const defaultName = (slot: number) => `Portfolio ${LETTERS[slot]}`;
+  // URL keys: the first portfolio's weights are `w` (as before there were several), the
+  // others' `wB` and `wC`; names, when edited, `nA`, `nB`, `nC`
+  const weightsKey = (slot: number) => (slot === 0 ? "w" : `w${LETTERS[slot]}`);
+  const nameKey = (slot: number) => `n${LETTERS[slot]}`;
 
   // the API's address is fixed when the page is built, so reading it once is right
   // svelte-ignore state_referenced_locally
   const api = new Api(apiBase);
   let meta = $state<Meta | null>(null);
   let loadError = $state<string | null>(null);
-  let weights = $state<Weights>({});
-  let backtest = $state<Backtest | null>(null);
-  let retirement = $state<Retirement | null>(null);
+  let entries = $state<Entry[]>([]);
+  let active = $state(0); // index into entries of the portfolio being edited
+  // results by slot, with the request each answers (see `requests`)
+  let backtests = $state<Record<number, { request: string; result: Backtest }>>({});
+  let retirements = $state<Record<number, { request: string; result: Retirement }>>({});
   let error = $state<string | null>(null);
   let real = $state(true); // real returns (after inflation) or nominal; retirements are always real
   let rollingYears = $state(10);
   // windows this long or longer share one y scale on the rolling returns chart
   let fixedFrom = $state(10);
 
-  const canonical = $derived(canonicalWeights(weights));
-  const total = $derived(Object.values(weights).reduce((sum, w) => sum + (w || 0), 0));
-  const held = $derived(Object.values(weights).filter((w) => w > 0).length);
-  const valid = $derived(meta !== null && total === 100 && held >= 1 && held <= meta.max_assets);
-  const backtestStale = $derived(backtest?.weights !== canonical || backtest?.inflation_adjusted !== real);
-  // the backtest's kind of return, for labels: "real" or "nominal"
-  const kind = $derived(backtest?.inflation_adjusted === false ? "nominal" : "real");
+  function isValid(weights: Weights): boolean {
+    const total = Object.values(weights).reduce((sum, w) => sum + (w || 0), 0);
+    const held = Object.values(weights).filter((w) => w > 0).length;
+    return meta !== null && total === 100 && held >= 1 && held <= meta.max_assets;
+  }
+
+  // Portfolios compared are measured over the months they all have: from the latest start to
+  // the earliest end of the assets of every complete portfolio. The API narrows each
+  // portfolio's history to it (and also needs inflation data for real returns and
+  // retirements, so periods it can't narrow it leaves as they are).
+  const assetSpan = $derived(
+    Object.fromEntries((meta?.categories ?? []).flatMap((c) => c.assets.map((a) => [a.id, a]))),
+  );
+  const spanOf = (weights: Weights) => {
+    const held = Object.keys(weights).filter((id) => weights[id] > 0 && assetSpan[id]);
+    return {
+      start: held.map((id) => assetSpan[id].start).sort().at(-1) ?? "",
+      end: held.map((id) => assetSpan[id].end).sort()[0] ?? "",
+    };
+  };
+  const shared = $derived.by(() => {
+    const spans = entries.filter((e) => isValid(e.weights)).map((e) => spanOf(e.weights));
+    if (spans.length < 2) return null;
+    return { start: spans.map((s) => s.start).sort().at(-1)!, end: spans.map((s) => s.end).sort()[0] };
+  });
+
+  // what each portfolio asks of the API (its weights and period only, not its results);
+  // `key` names the request, so a result can be matched to it
+  const requests = $derived(
+    entries.map((e) => {
+      const canonical = canonicalWeights(e.weights);
+      const own = spanOf(e.weights);
+      const period = {
+        from: shared && shared.start > own.start ? shared.start : undefined,
+        to: shared && shared.end < own.end ? shared.end : undefined,
+      };
+      return {
+        slot: e.slot,
+        canonical,
+        period,
+        key: `${canonical}|${period.from ?? ""}|${period.to ?? ""}`,
+        valid: isValid(e.weights),
+      };
+    }),
+  );
+
+  // each portfolio with its results and their state
+  const portfolios = $derived(
+    entries.map((e, i) => {
+      const { canonical, key } = requests[i];
+      const backtest = backtests[e.slot]?.result ?? null;
+      const retirement = retirements[e.slot]?.result ?? null;
+      return {
+        slot: e.slot,
+        name: e.name,
+        weights: e.weights,
+        canonical,
+        valid: requests[i].valid,
+        backtest,
+        retirement,
+        backtestStale: backtests[e.slot]?.request !== `${key}|${real}`,
+        retirementStale: retirements[e.slot]?.request !== key,
+      };
+    }),
+  );
+  type Portfolio = (typeof portfolios)[number];
+  // the portfolios with results to show, in tab order
+  const withBacktest = $derived(portfolios.filter((p): p is Portfolio & { backtest: Backtest } => p.backtest !== null));
+  const withRetirement = $derived(portfolios.filter((p): p is Portfolio & { retirement: Retirement } => p.retirement !== null));
+  const several = $derived(entries.length > 1);
+  const current = $derived(portfolios[active] ?? null);
+  const backtestStale = $derived(withBacktest.some((p) => p.backtestStale));
+  const retirementStale = $derived(withRetirement.some((p) => p.retirementStale));
+  // the backtests' kind of return, for labels: "real" or "nominal"
+  const kind = $derived(withBacktest[0]?.backtest.inflation_adjusted === false ? "nominal" : "real");
   const Kind = $derived(kind === "real" ? "Real" : "Nominal");
-  const retirementStale = $derived(retirement?.weights !== canonical);
 
   // the charts' colours follow the page's theme: options are rebuilt when it changes
   let theme = $state<Theme>("dark");
@@ -69,65 +165,185 @@
     window.addEventListener(THEME_EVENT, follow);
     return () => window.removeEventListener(THEME_EVENT, follow);
   });
+  // the colours for HTML keys, in the current theme
+  const palette = $derived(theme && [...COLORS.series]);
 
   onMount(() => {
     const hash = new URLSearchParams(location.hash.slice(1));
-    const fromHash = hash.get("w");
     real = hash.get("returns") !== "nominal";
     api
       .meta()
       .then((m) => {
         const known = new Set(m.categories.flatMap((c) => c.assets.map((a) => a.id)));
-        const parsed = parseWeights(fromHash ?? DEFAULT_WEIGHTS);
-        weights = Object.fromEntries(Object.entries(parsed).filter(([id]) => known.has(id)));
+        const parse = (text: string) => Object.fromEntries(Object.entries(parseWeights(text)).filter(([id]) => known.has(id)));
+        const restored = LETTERS.flatMap((_, slot) =>
+          hash.has(weightsKey(slot))
+            ? [
+                {
+                  slot,
+                  name: (hash.get(nameKey(slot)) ?? "").slice(0, NAME_LENGTH) || defaultName(slot),
+                  named: hash.has(nameKey(slot)),
+                  weights: parse(hash.get(weightsKey(slot))!),
+                },
+              ]
+            : [],
+        );
+        entries = restored.length ? restored : [{ slot: 0, name: defaultName(0), named: false, weights: parse(DEFAULT_WEIGHTS) }];
         meta = m;
       })
       .catch((e: Error) => (loadError = e.message));
   });
 
-  // the portfolio (and nominal returns, if chosen) is in the URL, so it can be shared
+  // the portfolios (and nominal returns, if chosen) are in the URL, so they can be shared
   $effect(() => {
     if (!meta) return;
-    const parts = [canonical && `w=${canonical}`, !real && "returns=nominal"].filter(Boolean);
+    const parts: string[] = [];
+    for (const e of entries) {
+      const canonical = canonicalWeights(e.weights);
+      if (canonical || e.slot > 0 || several) parts.push(`${weightsKey(e.slot)}=${canonical}`);
+      if (e.name !== defaultName(e.slot)) parts.push(`${nameKey(e.slot)}=${encodeURIComponent(e.name)}`);
+    }
+    if (!real) parts.push("returns=nominal");
     history.replaceState(null, "", parts.length ? `#${parts.join("&")}` : location.pathname);
   });
 
-  // fetch the results shortly after the weights stop changing; a response for weights
-  // that have since changed is dropped (the server still caches it)
+  // fetch the results shortly after the weights stop changing; a response to a request
+  // that has since changed is dropped (the server still caches it)
+  const requestKey = $derived(requests.map((r) => `${r.slot}:${r.valid ? r.key : ""}`).join("/") + `/${real}`);
   $effect(() => {
-    if (!valid) return;
-    const requested = canonical;
+    void requestKey;
+    const wanted = requests.filter((r) => r.valid);
     const requestedReal = real;
+    const stillWanted = (slot: number, key: string) => requests.some((r) => r.slot === slot && r.key === key);
     const timer = setTimeout(() => {
       error = null;
-      api
-        .backtest(requested, requestedReal)
-        .then((r) => {
-          if (requested === canonical && requestedReal === real) backtest = r;
-        })
-        .catch((e: Error) => (error = e.message));
-      api
-        .retirement(requested)
-        .then((r) => {
-          if (requested === canonical) retirement = r;
-        })
-        .catch((e: Error) => (error = e.message));
+      for (const { slot, canonical, period, key } of wanted) {
+        api
+          .backtest(canonical, requestedReal, period)
+          .then((result) => {
+            if (stillWanted(slot, key) && requestedReal === real) backtests[slot] = { request: `${key}|${requestedReal}`, result };
+          })
+          .catch((e: Error) => (error = e.message));
+        api
+          .retirement(canonical, period)
+          .then((result) => {
+            if (stillWanted(slot, key)) retirements[slot] = { request: key, result };
+          })
+          .catch((e: Error) => (error = e.message));
+      }
     }, DEBOUNCE_MS);
     return () => clearTimeout(timer);
   });
 
-  const windows = $derived(backtest?.rolling.length ?? 20);
+  // ---- tabs
+
+  let editing = $state<number | null>(null); // the slot whose name is being edited
+
+  function addPortfolio() {
+    if (entries.length >= MAX_PORTFOLIOS) return;
+    const slot = [0, 1, 2].find((s) => !entries.some((e) => e.slot === s))!;
+    entries.push({ slot, name: defaultName(slot), named: false, weights: {} });
+    active = entries.length - 1;
+  }
+
+  function removePortfolio(index: number) {
+    const [removed] = entries.splice(index, 1);
+    delete backtests[removed.slot];
+    delete retirements[removed.slot];
+    if (active >= entries.length || active > index) active = Math.max(0, active - 1);
+  }
+
+  async function startEditing(slot: number) {
+    editing = slot;
+    await tick();
+    const input = document.getElementById(`name-${slot}`) as HTMLInputElement | null;
+    input?.focus();
+    input?.select();
+  }
+
+  function finishEditing(entry: Entry, text: string, keep = true) {
+    if (keep) {
+      const name = text.trim().slice(0, NAME_LENGTH);
+      entry.name = name || defaultName(entry.slot);
+      entry.named = name !== "";
+    }
+    editing = null;
+  }
+
+  /** A preset chosen for a portfolio the visitor hasn't named names it. */
+  function namePreset(name: string) {
+    const entry = entries[active];
+    if (entry && !entry.named) entry.name = name;
+  }
+
+  /** Arrow keys move between tabs, as in a tab list. */
+  function tabKey(event: KeyboardEvent, index: number) {
+    const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    active = (index + step + entries.length) % entries.length;
+    document.getElementById(`tab-${entries[active].slot}`)?.focus();
+  }
+
+  // ---- the charts
+
+  // the charts' width (in steps of 20 pixels, so that resizing rebuilds them only now and
+  // then): the rolling returns label fewer years when narrow, and the withdrawal rates' panels
+  // stack on a phone
+  let measured = $state(720);
+  const chartWidth = $derived(Math.max(280, Math.round(measured / 20) * 20));
+
+  const windows = $derived(withBacktest.length ? Math.max(...withBacktest.map((p) => p.backtest.rolling.length)) : 20);
   $effect(() => {
     if (rollingYears > windows) rollingYears = windows;
     if (fixedFrom > windows) fixedFrom = windows;
   });
-  const rolling = $derived(backtest?.rolling[Math.min(rollingYears, windows) - 1] ?? null);
+  // one portfolio's results, or several to compare
+  const single = $derived(withBacktest.length === 1 ? withBacktest[0] : null);
+  const comparing = $derived(withBacktest.length > 1);
+  const comparingRetirement = $derived(withRetirement.length > 1);
+  const rolling = $derived(single ? (single.backtest.rolling[Math.min(rollingYears, single.backtest.rolling.length) - 1] ?? null) : null);
+  // portfolios without the chosen window (too little history), named under the chart
+  const tooShort = $derived(comparing ? withBacktest.filter((p) => p.backtest.rolling.length < rollingYears).map((p) => p.name) : []);
 
-  const heatmap = $derived(theme && backtest ? heatmapOption(backtest.heatmap, backtest.inflation_adjusted) : null);
-  const legend = $derived(heatmapLegend(backtest?.inflation_adjusted ?? true));
-  const underwater = $derived(theme && backtest && meta ? drawdownOption(backtest.drawdowns, meta.crises) : null);
-  const rollingChart = $derived(theme && backtest && rolling ? rollingOption(backtest.rolling, rolling, fixedFrom) : null);
-  const withdrawalChart = $derived(theme && retirement ? withdrawalOption(retirement) : null);
+  // the heatmap: one portfolio's, or several on the grid they share (see HeatmapCompare)
+  const grid = $derived(comparing ? commonHeatmap(withBacktest.map((p) => p.backtest.heatmap)) : null);
+  const heatmap = $derived(theme && single ? heatmapOption(single.backtest.heatmap, single.backtest.inflation_adjusted) : null);
+  const heatHeight = $derived(single ? heatmapHeight(single.backtest.heatmap) : heatmapRowsHeight(grid?.starts.length ?? 0));
+  const legend = $derived(heatmapLegend(kind === "real"));
+  const underwater = $derived(
+    theme && meta && withBacktest.length
+      ? single
+        ? drawdownOption(single.backtest.drawdowns, meta.crises, chartWidth)
+        : drawdownCompareOption(
+            withBacktest.map((p) => ({ slot: p.slot, name: p.name, drawdowns: p.backtest.drawdowns })),
+            meta.crises,
+            chartWidth,
+          )
+      : null,
+  );
+  const rollingChart = $derived(
+    theme && single && rolling
+      ? rollingOption(single.backtest.rolling, rolling, fixedFrom, chartWidth)
+      : theme && comparing
+        ? rollingCompareOption(
+            withBacktest.map((p) => ({ slot: p.slot, name: p.name, all: p.backtest.rolling })),
+            rollingYears,
+            fixedFrom,
+            chartWidth,
+          )
+        : null,
+  );
+  const withdrawalChart = $derived(
+    theme && withRetirement.length
+      ? comparingRetirement
+        ? withdrawalCompareOption(
+            withRetirement.map((p) => ({ slot: p.slot, name: p.name, retirement: p.retirement })),
+            chartWidth,
+          )
+        : withdrawalOption(withRetirement[0].retirement)
+      : null,
+  );
 
   // The universe's clouds: fetched once the section is near the screen (they're the
   // largest response), real or nominal as chosen.
@@ -158,23 +374,35 @@
   const assetNames = $derived(
     Object.fromEntries((meta?.categories ?? []).flatMap((c) => c.assets.map((a) => [a.id, a.name]))),
   );
-  // held assets whose history starts too late for the universe
+  // each portfolio's held assets whose history starts too late for the universe
   const outside = $derived(
     meta?.universe
-      ? Object.keys(weights)
-          .filter((id) => weights[id] > 0 && !meta!.universe!.assets.includes(id))
-          .map((id) => assetNames[id] ?? id)
+      ? withBacktest
+          .map((p) => ({
+            name: p.name,
+            assets: Object.keys(p.weights)
+              .filter((id) => p.weights[id] > 0 && !meta!.universe!.assets.includes(id))
+              .map((id) => assetNames[id] ?? id),
+          }))
+          .filter((p) => p.assets.length)
       : [],
   );
   const universeKind = $derived(universe?.inflation_adjusted === false ? "nominal" : "real");
   const universeStale = $derived(backtestStale || (universe !== null && universe.inflation_adjusted !== real));
-  // the portfolio's point, from a backtest of the same kind as the clouds
-  const point = $derived(
-    backtest && universe && backtest.inflation_adjusted === universe.inflation_adjusted ? backtest.universe : null,
+  // each portfolio's point, from a backtest of the same kind as the clouds
+  const placed = $derived(
+    withBacktest.map((p) => ({
+      slot: p.slot,
+      name: p.name,
+      weights: p.weights,
+      point: universe && p.backtest.inflation_adjusted === universe.inflation_adjusted ? p.backtest.universe : null,
+    })),
   );
-  const stdChart = $derived(theme && universe ? universeOption(universe.charts.std_cagr, point, assetNames, universeKind, weights) : null);
+  // portfolios of more than one asset, whose assets are marked
+  const multiAsset = $derived(withBacktest.filter((p) => Object.values(p.weights).filter((w) => w > 0).length > 1));
+  const stdChart = $derived(theme && universe ? universeOption(universe.charts.std_cagr, placed, assetNames, universeKind) : null);
   const ulcerChart = $derived(
-    theme && universe ? universeOption(universe.charts.ulcer_baseline15, point, assetNames, universeKind, weights) : null,
+    theme && universe ? universeOption(universe.charts.ulcer_baseline15, placed, assetNames, universeKind) : null,
   );
 
   /** "A, B and C" */
@@ -183,20 +411,90 @@
   }
 </script>
 
+{#snippet tabs()}
+  <div class="tabs" role="tablist" aria-label="Portfolios">
+    {#each entries as entry, i (entry.slot)}
+      <div class="tab" class:active={i === active}>
+        {#if editing === entry.slot}
+          <input
+            id="name-{entry.slot}"
+            class="rename"
+            value={entry.name}
+            maxlength={NAME_LENGTH}
+            aria-label="Name of {entry.name}"
+            onkeydown={(e) => {
+              if (e.key === "Enter") finishEditing(entry, e.currentTarget.value);
+              if (e.key === "Escape") finishEditing(entry, "", false);
+            }}
+            onblur={(e) => finishEditing(entry, e.currentTarget.value)}
+          />
+        {:else}
+          <button
+            id="tab-{entry.slot}"
+            type="button"
+            role="tab"
+            class="name"
+            aria-selected={i === active}
+            tabindex={i === active ? 0 : -1}
+            title={i === active ? "Double-click to rename" : undefined}
+            onclick={() => (active = i)}
+            ondblclick={() => startEditing(entry.slot)}
+            onkeydown={(e) => tabKey(e, i)}>{entry.name}</button
+          >
+          {#if i === active}
+            <button type="button" class="icon" title="Rename" aria-label="Rename {entry.name}" onclick={() => startEditing(entry.slot)}
+              >✎</button
+            >
+          {/if}
+        {/if}
+        {#if entries.length > 1 && editing !== entry.slot}
+          <button type="button" class="icon" title="Remove" aria-label="Remove {entry.name}" onclick={() => removePortfolio(i)}
+            >×</button
+          >
+        {/if}
+      </div>
+    {/each}
+    {#if entries.length < MAX_PORTFOLIOS}
+      <button type="button" class="add" title="Add a portfolio to compare" aria-label="Add a portfolio to compare" onclick={addPortfolio}
+        >+</button
+      >
+    {/if}
+  </div>
+{/snippet}
+
+{#snippet seriesKey(items: { name: string; color: string }[])}
+  <ul class="legend" aria-label="Key">
+    {#each items as item (item.name)}
+      <li><span class="swatch" style:background={item.color}></span>{item.name}</li>
+    {/each}
+  </ul>
+{/snippet}
+
 {#if loadError}
   <p class="error" role="alert">{loadError}</p>
 {:else if !meta}
   <p class="muted">Loading the assets…</p>
 {:else}
-  <WeightGrid {meta} bind:weights />
+  {#if entries[active]}
+    <WeightGrid {meta} bind:weights={entries[active].weights} header={tabs} onpreset={namePreset} />
+  {/if}
 
   {#if error}
     <p class="error" role="alert">{error}</p>
   {/if}
-  {#if !valid && backtest}
-    <p class="muted hint">Showing the last complete portfolio. Weights must add up to 100%.</p>
+  {#if current && !current.valid && current.backtest}
+    <p class="muted hint">Showing {several ? `${current.name}'s` : "the"} last complete portfolio. Weights must add up to 100%.</p>
+  {/if}
+  {#if several}
+    {@const incomplete = portfolios.filter((p) => !p.valid && !p.backtest).map((p) => p.name)}
+    {#if incomplete.length}
+      <p class="muted hint">
+        Not compared yet: {listed(incomplete)}. Give {incomplete.length === 1 ? "it" : "each"} weights that add up to 100%.
+      </p>
+    {/if}
   {/if}
 
+  <div class="measure" bind:clientWidth={measured}></div>
   <fieldset class="mode">
     <legend>Returns</legend>
     <label><input type="radio" name="returns" value={true} bind:group={real} />Real (after inflation)</label>
@@ -212,8 +510,23 @@
     </p>
   {/if}
 
-  {#if backtest || retirement}
-    <Headline {meta} {backtest} {retirement} {backtestStale} {retirementStale} />
+  {#if withBacktest.length || withRetirement.length}
+    {#if several}
+      <CompareTable
+        {meta}
+        columns={portfolios
+          .filter((p) => p.backtest || p.retirement)
+          .map((p) => ({ ...p, color: palette[p.slot] }))}
+      />
+    {:else}
+      <Headline
+        {meta}
+        backtest={portfolios[0].backtest}
+        retirement={portfolios[0].retirement}
+        backtestStale={portfolios[0].backtestStale}
+        retirementStale={portfolios[0].retirementStale}
+      />
+    {/if}
     <p class="assumptions muted">
       {#if kind === "real"}
         All returns are real (after Indian inflation), in rupees, after fund expense ratios and the capital gains tax
@@ -226,18 +539,28 @@
       Withdrawal rates always take inflation into account: retirements withdraw a fixed real amount
       at the start of each year for {meta.settings.retirement_years} years, paying a retiree's full income tax, across
       {meta.settings.retirement_simulations.toLocaleString("en-IN")} sequences of returns drawn from history in blocks.
+      {#if comparing && withBacktest[0].backtest.period}
+        {@const period = withBacktest[0].backtest.period}
+        The portfolios are compared over the months they all have, {monthName(period.start)} to
+        {monthName(period.end)} ({duration(period.months)}), so their numbers can differ from each one's own longer
+        history.
+      {/if}
       Past returns do not guarantee future ones.
     </p>
-  {:else if valid}
+  {:else if portfolios.some((p) => p.valid)}
     <p class="muted">Computing…</p>
   {/if}
 
-  {#if backtest}
+  {#if withBacktest.length}
     <section aria-labelledby="heatmap-heading">
       <h2 id="heatmap-heading">{Kind} return by start date and holding period</h2>
       <p class="muted caption">
         Each cell is the yearly {kind} return of investing at the start of a quarter and holding for a whole number of
         quarters, from 1 to 15 years.
+        {#if grid}
+          Each portfolio's heatmap fills the columns between the lines; hover over a cell to see every portfolio's
+          return.
+        {/if}
       </p>
       <div class="scale" role="img" aria-label="Colour key: from {legend.bands[0].label} (darkest red) to {legend.bands[legend.bands.length - 1].label} (darkest blue), in bands of 1 point">
         <div class="scale-bands">
@@ -251,15 +574,31 @@
           {/each}
         </div>
       </div>
-      <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of {kind} yearly returns by start quarter and holding period" />
+      {#if grid}
+        <HeatmapCompare
+          {grid}
+          portfolios={withBacktest.map((p) => ({ slot: p.slot, name: p.name }))}
+          real={kind === "real"}
+          stale={backtestStale}
+          height={heatHeight}
+          {theme}
+          label="Heatmaps of {kind} yearly returns by start quarter and holding period, one portfolio's columns beside another's"
+        />
+      {:else}
+        <Chart option={heatmap} height={heatHeight} stale={backtestStale} label="Heatmap of {kind} yearly returns by start quarter and holding period" />
+      {/if}
     </section>
 
     <section aria-labelledby="drawdown-heading">
       <h2 id="drawdown-heading">Drawdowns</h2>
       <p class="muted caption">
-        How far the portfolio's {kind} value was below its previous peak, month by month. Shaded: global crises.
+        How far {comparing ? "each" : "the"} portfolio's {kind} value was below its previous peak, month by month. Shaded:
+        global crises.
       </p>
-      <Chart option={underwater} height={300} stale={backtestStale} label="Drawdowns of the portfolio over time, with global crises shaded" />
+      {#if comparing}
+        {@render seriesKey(withBacktest.map((p) => ({ name: p.name, color: palette[p.slot] })))}
+      {/if}
+      <Chart option={underwater} height={300} stale={backtestStale} label="Drawdowns of the {comparing ? 'portfolios' : 'portfolio'} over time, with global crises shaded" />
     </section>
 
     <section aria-labelledby="rolling-heading">
@@ -276,28 +615,50 @@
         </label>
         <p class="muted hint">Windows this long or longer share one y scale; shorter ones each fit their own.</p>
       </details>
-      {#if rolling}
+      {#if single && rolling}
         <p class="muted caption">
           The yearly {kind} return of all {rolling.box.count} overlapping {rollingYears}-year windows. Right: each
           window, by the month it ends. Left: their spread. The box spans the 25th to 75th percentile with the median
           inside, the whiskers the 5th to 95th, the dots the worst and best. Windows of {fixedFrom} years or more share
           one scale, so you can compare them as you move the slider.
         </p>
+      {:else if comparing}
+        <p class="muted caption">
+          The yearly {kind} return of every overlapping {rollingYears}-year window. Right: each portfolio's windows, by
+          the month they end, side by side. Left: their spread, a box each: the box spans the 25th to 75th percentile with the median
+          inside, the whiskers the 5th to 95th, the dots the worst and best (hover for the values).
+          {#if tooShort.length}
+            {listed(tooShort)} {tooShort.length === 1 ? "has" : "have"} too little history for {rollingYears}-year windows.
+          {/if}
+        </p>
+        {@render seriesKey(
+          withBacktest.filter((p) => !tooShort.includes(p.name)).map((p) => ({ name: p.name, color: palette[p.slot] })),
+        )}
       {/if}
-      <Chart option={rollingChart} height={340} stale={backtestStale} label="Rolling {rollingYears}-year {kind} yearly returns: a box plot of their spread beside a bar chart by end month" />
+      <Chart option={rollingChart} height={340} stale={backtestStale} label="Rolling {rollingYears}-year {kind} yearly returns: box plots of their spread beside a chart by end month" />
     </section>
   {/if}
 
-  {#if retirement}
+  {#if withRetirement.length}
+    {@const first = withRetirement[0].retirement}
     <section aria-labelledby="withdrawal-heading">
-      <h2 id="withdrawal-heading">Withdrawal rates over {retirement.years}-year retirements</h2>
+      <h2 id="withdrawal-heading">Withdrawal rates over {first.years}-year retirements</h2>
       <p class="muted caption">
-        The spread across {retirement.simulations.toLocaleString("en-IN")} simulated retirements, drawn from
-        {monthName(retirement.history.start)} to {monthName(retirement.history.end)} ({duration(retirement.history.months)}).
+        {#if comparingRetirement}
+          The spread across {first.simulations.toLocaleString("en-IN")} simulated retirements for each portfolio, drawn
+          from the months they all have, {monthName(first.history.start)} to {monthName(first.history.end)}
+          ({duration(first.history.months)}).
+        {:else}
+          The spread across {first.simulations.toLocaleString("en-IN")} simulated retirements, drawn from
+          {monthName(first.history.start)} to {monthName(first.history.end)} ({duration(first.history.months)}).
+        {/if}
         The box spans the 25th to 75th percentile, the whiskers the 5th to 95th; the headline rates are the 5th
         percentiles.
       </p>
-      <Chart option={withdrawalChart} height={340} stale={retirementStale} label="Box plots of safe and perpetual withdrawal rates" />
+      {#if comparingRetirement}
+        {@render seriesKey(withRetirement.map((p) => ({ name: p.name, color: palette[p.slot] })))}
+      {/if}
+      <Chart option={withdrawalChart} height={comparingRetirement ? withdrawalCompareHeight(chartWidth) : 340} stale={retirementStale} label="Box plots of safe and perpetual withdrawal rates" />
     </section>
   {/if}
 
@@ -309,37 +670,50 @@
         Every portfolio of up to {u.max_assets} of the {u.assets.length} assets with history since 1999, in 10% steps,
         measured over the months they share ({monthName(u.period.start)} to {monthName(u.period.end)}) with the same
         taxes and costs. Gray shows where the portfolios lie, darker where there are more. The line is the frontier:
-        no portfolio has a higher return for the same or less risk. Hover over a dot to see its asset.
+        no portfolio has a higher return for the same or less risk. Hover over a mark to see what it is.
       </p>
       <ul class="legend" aria-label="Key">
         <li><span class="swatch cloud"></span>Portfolios</li>
         <li><span class="dot asset"></span>Each asset on its own</li>
-        {#if held > 1}
-          <li><span class="dot held"></span>Assets in your portfolio</li>
-        {/if}
-        <li><span class="dot diamond"></span>Your portfolio</li>
+        {#each withBacktest as p (p.slot)}
+          <li>
+            <span class="dot diamond" style:background={palette[p.slot]}></span>
+            {#if multiAsset.some((q) => q.slot === p.slot)}<span class="dot held" style:background={palette[p.slot]}></span>{/if}
+            {comparing ? p.name : "Your portfolio"}{#if multiAsset.some((q) => q.slot === p.slot)}&nbsp;and its assets{/if}
+          </li>
+        {/each}
         <li><span class="line"></span>Frontier</li>
       </ul>
       {#if outside.length}
         <p class="muted note">
-          Your portfolio isn't shown: {listed(outside)}
-          {outside.length === 1 ? "has" : "have"} no history from 1999.
+          {#if comparing}
+            Not shown: {#each outside as p, k (p.name)}{k ? "; " : ""}{p.name} ({listed(p.assets)}
+              {p.assets.length === 1 ? "has" : "have"} no history from 1999){/each}.
+          {:else}
+            Your portfolio isn't shown: {listed(outside[0].assets)}
+            {outside[0].assets.length === 1 ? "has" : "have"} no history from 1999.
+          {/if}
         </p>
-      {:else}
+      {/if}
+      {#if outside.length < withBacktest.length}
         <p class="muted note">
-          Your portfolio is measured over the same months as the others, so its numbers can differ from those above.
+          {comparing ? "Portfolios are" : "Your portfolio is"} measured over the same months as the others, so {comparing
+            ? "their"
+            : "its"} numbers can differ from those above.
+          {#if multiAsset.length > 1}An asset held by more than one portfolio has a ring for each.{/if}
+          Hover over a portfolio or one of its assets to pick them out.
         </p>
       {/if}
 
       <h3>{universeKind === "real" ? "Real" : "Nominal"} CAGR against standard deviation</h3>
-      <Chart option={stdChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' {universeKind} CAGR against standard deviation, with each asset and your portfolio marked" />
+      <Chart option={stdChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' {universeKind} CAGR against standard deviation, with each asset and your portfolios marked" />
 
       <h3>15-year baseline against ulcer index</h3>
       <p class="muted caption">
         The baseline is the 15th percentile of the {universeKind} CAGRs of every 15-year window: 85% of them did
         better. The ulcer index measures how deep and long the drawdowns were.
       </p>
-      <Chart option={ulcerChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' 15-year baseline {universeKind} CAGR against ulcer index, with each asset and your portfolio marked" />
+      <Chart option={ulcerChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' 15-year baseline {universeKind} CAGR against ulcer index, with each asset and your portfolios marked" />
     </section>
   {/if}
 {/if}
@@ -469,11 +843,10 @@
   }
   .dot.asset {
     border-radius: 50%;
-    background: var(--red);
+    border: 1.5px solid var(--text-strong);
   }
   .dot.held {
     border-radius: 50%;
-    background: var(--held);
   }
   .dot.diamond {
     width: 10px;
@@ -530,5 +903,72 @@
   .settings .hint {
     margin: 0;
     font-size: 0.85rem;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+  }
+  .tab {
+    display: flex;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--bg-alt);
+  }
+  .tab.active {
+    border-color: var(--blue);
+    background: var(--bg);
+  }
+  .tabs button {
+    font: inherit;
+    color: var(--text);
+    background: none;
+    border: none;
+    cursor: pointer;
+  }
+  .tab .name {
+    padding: 0.3rem 0.6rem;
+    font-size: 1rem;
+    font-weight: 600;
+    max-width: 16rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tab.active .name {
+    color: var(--text-strong);
+  }
+  .tab .icon {
+    padding: 0.3rem 0.45rem 0.3rem 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+  }
+  .tabs button:hover {
+    color: var(--text-strong);
+  }
+  .rename {
+    width: 12rem;
+    margin: 0.15rem;
+    font: inherit;
+    font-weight: 600;
+    color: var(--text-strong);
+    background: var(--bg-alt);
+    border: 1px solid var(--blue);
+    border-radius: 6px;
+    padding: 0.15rem 0.45rem;
+  }
+  .tabs .add {
+    width: 2rem;
+    height: 2rem;
+    font-size: 1.25rem;
+    line-height: 1;
+    border: 1px dashed var(--gray);
+    border-radius: var(--radius);
+    color: var(--text-muted);
+  }
+  .measure {
+    height: 0;
   }
 </style>

@@ -11,9 +11,25 @@ export type Theme = "light" | "dark";
 const MARKS = {
   blue: "#268bd2",
   red: "#dc322f",
-  asset: "#dc322f", // single assets on the universe's charts (red, circles, like the drawdowns)
-  portfolio: "#268bd2", // the visitor's portfolio there (blue, a diamond, like the rolling returns)
 };
+
+// Colours for comparing up to three portfolios, by the portfolio's slot (A, B, C), so that a
+// portfolio keeps its colour when another is removed, in every chart (drawdowns, rolling
+// returns, withdrawal rates, and its diamond and assets on the universe's charts). Slot A's
+// is the single portfolio's blue; B's orange is its complement and C's magenta sits apart
+// from both. Validated on each surface (validate_palette.js --pairs all: colour-blind
+// ΔE >= 13.6, normal-vision ΔE >= 19.7, contrast >= 3:1); the orange is a step darker on the
+// light surface for contrast.
+const COMPARE = {
+  dark: { series: ["#268bd2", "#e07b00", "#d33682"] },
+  light: { series: ["#268bd2", "#d47200", "#d33682"] },
+};
+
+/** A portfolio being compared: its slot (0-2, which picks its colours) and name. */
+export interface Compared {
+  slot: number;
+  name: string;
+}
 
 // the same roles as the page's CSS variables in global.css
 const PALETTES = {
@@ -28,11 +44,8 @@ const PALETTES = {
     gray: "#586e75",
     band: "rgba(147, 161, 161, 0.10)", // crisis highlights
     cloud: "147, 161, 161", // the universe's density maps, as rgb() components
-    // the assets in a portfolio of more than one, on the universe's charts: a green, one step per
-    // theme, validated with the blue and red on each surface (colour-blind ΔE >= 8, contrast >= 3:1;
-    // no yellow does both on the light surface)
-    held: "#30ba72",
     tooltip: "#073642",
+    ...COMPARE.dark,
   },
   light: {
     ...MARKS,
@@ -45,8 +58,8 @@ const PALETTES = {
     gray: "#93a1a1",
     band: "rgba(88, 110, 117, 0.07)",
     cloud: "88, 110, 117",
-    held: "#008454",
     tooltip: "#eee8d5",
+    ...COMPARE.light,
   },
 };
 
@@ -88,10 +101,17 @@ const valueAxis = (format: (v: number) => string) => ({
   axisLine: { show: false },
 });
 
-/** Month categories labelled by year; fewer years when the period is long. */
-function monthAxis(months: string[]) {
+/** Month categories labelled by year; fewer years when the period is long, or when the
+ * plot (`plotWidth` pixels, if known) is too narrow for them to sit apart. */
+const YEAR_LABEL_PX = 48; // a year's label and the space it needs around it
+function monthAxis(months: string[], plotWidth = Infinity) {
   const years = months.length / 12;
-  const step = years > 24 ? 4 : years > 12 ? 2 : 1;
+  const least = years > 24 ? 4 : years > 12 ? 2 : 1;
+  const fit = Math.max(1, Math.floor(plotWidth / YEAR_LABEL_PX));
+  // the labels a step gives: the Januaries of years it divides
+  const januaries = months.filter((m) => m.endsWith("-01")).map((m) => Number(m.slice(0, 4)));
+  const count = (s: number) => januaries.filter((y) => y % s === 0).length;
+  const step = [1, 2, 4, 5, 10, 20, 50].find((s) => s >= least && count(s) <= fit) ?? 50;
   return {
     type: "category" as const,
     data: months,
@@ -220,48 +240,41 @@ function heldFor(months: number): string {
   return rest === 0 ? part(years, "year") : `${part(years, "year")} ${part(rest, "month")}`;
 }
 
-/** CAGR (real or nominal) by holding period, a quarter apart (x, left to right), and
- * start quarter (y, the earliest at the top). */
-export function heatmapOption(heatmap: Backtest["heatmap"], real = true): EChartsOption {
-  const data: [number, number, number][] = [];
-  heatmap.values.forEach((row, start) =>
-    row.forEach((value, held) => {
-      if (value != null) data.push([held, start, value]);
-    }),
-  );
-  const starts = heatmap.start_months;
-  const held = heatmap.holding_period_months;
+/** The heatmap's height for `rows` start quarters, plus the axis. */
+export function heatmapRowsHeight(rows: number): number {
+  return rows * HEATMAP_ROW_PX + 76;
+}
+
+/** A heatmap's options: `data` holds [holding period index, start index, CAGR] cells. */
+function heatmapBase(
+  starts: string[],
+  held: number[],
+  data: number[][],
+  real: boolean,
+  formatter: (cell: number[]) => string,
+): EChartsOption {
   const step = starts.length > 96 ? 2 : 1; // label every year, or every other year
   return {
     ...base(),
-    grid: { left: 48, right: 12, top: 44, bottom: 8 },
-    tooltip: {
-      ...tooltip,
-      trigger: "item",
-      formatter: (p: any) => {
-        const [column, start, value] = p.data as [number, number, number];
-        return `<b>${pct(value, 1)}</b> a year<br/><span style="color:${COLORS.muted}">${heldFor(
-          held[column],
-        )} from ${monthName(starts[start])}</span>`;
-      },
-    },
+    grid: HEATMAP_GRID,
+    tooltip: { ...tooltip, trigger: "item", formatter: (p: any) => formatter(p.data as number[]) },
     xAxis: {
-      type: "category",
-      position: "top",
-      data: held.map(String),
-      name: "Years held",
-      nameLocation: "middle",
-      nameGap: 24,
-      nameTextStyle: { color: COLORS.muted },
-      axisLine: { show: false },
-      axisTick: { show: false },
-      // whole years only: 1, 5, 10, 15
-      axisLabel: {
-        color: COLORS.muted,
-        interval: (i: number) => held[i] === 12 || held[i] % 60 === 0,
-        formatter: (value: string) => String(Number(value) / 12),
-      },
-      splitArea: { show: false },
+        type: "category",
+        position: "top",
+        data: held.map(String),
+        name: "Years held",
+        nameLocation: "middle",
+        nameGap: 24,
+        nameTextStyle: { color: COLORS.muted },
+        axisLine: { show: false },
+        axisTick: { show: false },
+        // whole years only: 1, 5, 10, 15
+        axisLabel: {
+          color: COLORS.muted,
+          interval: (i: number) => held[i] === 12 || held[i] % 60 === 0,
+          formatter: (value: string) => String(Number(value) / 12),
+        },
+        splitArea: { show: false },
     },
     yAxis: {
       type: "category",
@@ -277,6 +290,8 @@ export function heatmapOption(heatmap: Backtest["heatmap"], real = true): EChart
     },
     visualMap: {
       type: "piecewise",
+      dimension: 2,
+      seriesIndex: 0,
       pieces: heatmapBands(real).map(([lo, hi, color]) => ({
         ...(lo == null ? {} : { gte: lo }),
         ...(hi == null ? {} : { lt: hi }),
@@ -295,6 +310,85 @@ export function heatmapOption(heatmap: Backtest["heatmap"], real = true): EChart
   };
 }
 
+/** CAGR (real or nominal) by holding period, a quarter apart (x, left to right), and
+ * start quarter (y, the earliest at the top). */
+export function heatmapOption(heatmap: Backtest["heatmap"], real = true): EChartsOption {
+  const data: number[][] = [];
+  heatmap.values.forEach((row, start) =>
+    row.forEach((value, held) => {
+      if (value != null) data.push([held, start, value]);
+    }),
+  );
+  const starts = heatmap.start_months;
+  const held = heatmap.holding_period_months;
+  return heatmapBase(starts, held, data, real, ([column, start, value]) =>
+    `<b>${pct(value, 1)}</b> a year<br/><span style="color:${COLORS.muted}">${heldFor(held[column])} from ${monthName(
+      starts[start],
+    )}</span>`,
+  );
+}
+
+/** Several portfolios' heatmaps on one grid: the start quarters all of them have (from the
+ * latest first start) and the holding periods all of them have. `values[k][start][held]`. */
+export interface HeatmapGrid {
+  starts: string[];
+  held: number[];
+  values: (number | null)[][][];
+}
+
+export function commonHeatmap(heatmaps: Backtest["heatmap"][]): HeatmapGrid {
+  const first = heatmaps.map((h) => h.start_months[0]).sort()[heatmaps.length - 1];
+  const starts = heatmaps[0].start_months.filter((m) => m >= first && heatmaps.every((h) => h.start_months.includes(m)));
+  const held = heatmaps[0].holding_period_months.filter((p) => heatmaps.every((h) => h.holding_period_months.includes(p)));
+  const values = heatmaps.map((h) =>
+    starts.map((m) => {
+      const row = h.values[h.start_months.indexOf(m)];
+      return held.map((p) => row[h.holding_period_months.indexOf(p)] ?? null);
+    }),
+  );
+  return { starts, held, values };
+}
+
+/** The heatmap's plot area within its chart, in pixels (for what is drawn over it). */
+export const HEATMAP_GRID = { left: 48, right: 12, top: 44, bottom: 8 };
+
+/**
+ * One portfolio's heatmap on the grid it shares with the others (portfolio `shown` of
+ * `portfolios`). The comparison stacks one per portfolio and shows a range of columns of
+ * each, so moving the boundaries between them never redraws a cell. A cell's tooltip gives
+ * every portfolio's CAGR, the shown one's in bold.
+ */
+export function heatmapLayerOption(grid: HeatmapGrid, portfolios: Compared[], shown: number, real: boolean): EChartsOption {
+  const data: number[][] = [];
+  grid.values[shown].forEach((row, start) =>
+    row.forEach((value, column) => {
+      if (value != null) data.push([column, start, value]);
+    }),
+  );
+  const formatter = ([column, start]: number[]) =>
+    portfolios
+      .map((p, k) => {
+        const value = pct(grid.values[k][start][column], 1);
+        return k === shown ? `<b>${p.name}: ${value}</b>` : `<span style="color:${COLORS.muted}">${p.name}: ${value}</span>`;
+      })
+      .join("<br/>") +
+    `<br/><span style="color:${COLORS.muted}">a year, ${heldFor(grid.held[column])} from ${monthName(grid.starts[start])}</span>`;
+  const option = heatmapBase(grid.starts, grid.held, data, real, formatter);
+  // Each layer is clipped to its portfolio's columns, which would clip a tooltip drawn inside
+  // it too (cut off at the line to its left): drawn on the page's body instead, it's whole.
+  const tooltip = { ...(option.tooltip as object), appendTo: "body" };
+  // Only the bottom layer (the first portfolio's, unclipped) draws the axes: drawn again by a
+  // layer above, the same text would look brighter there, its anti-aliased edges doubled.
+  if (shown === 0) return { ...option, tooltip };
+  const xAxis = option.xAxis as object;
+  return {
+    ...option,
+    tooltip,
+    xAxis: { ...xAxis, name: "", axisLabel: { show: false } },
+    yAxis: { ...(option.yAxis as object), axisLabel: { show: false } },
+  };
+}
+
 /** The crises that overlap `months`, clipped to them. */
 export function crisesWithin(crises: Crisis[], first: string, last: string) {
   const lo = monthIndex(first);
@@ -305,7 +399,7 @@ export function crisesWithin(crises: Crisis[], first: string, last: string) {
 }
 
 /** How far below its peak the portfolio was each month, with the crises shaded. */
-export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[]): EChartsOption {
+export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[], width = Infinity): EChartsOption {
   const months = monthsFrom(drawdowns.start, drawdowns.values.length);
   const first = monthIndex(months[0]);
   const shown = crisesWithin(crises, months[0], months[months.length - 1]);
@@ -331,7 +425,7 @@ export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[
         );
       },
     },
-    xAxis: { ...monthAxis(months), boundaryGap: false },
+    xAxis: { ...monthAxis(months, width - 52 - 12), boundaryGap: false },
     yAxis: { ...valueAxis((v) => pct(v, 0)), max: 0 },
     series: [
       {
@@ -351,6 +445,75 @@ export function drawdownOption(drawdowns: Backtest["drawdowns"], crises: Crisis[
   };
 }
 
+/** Months from the earliest of `starts` to the latest of `ends`. */
+function spanMonths(starts: string[], ends: string[]): string[] {
+  const first = Math.min(...starts.map(monthIndex));
+  const last = Math.max(...ends.map(monthIndex));
+  return monthsFrom(monthFromIndex(first), last - first + 1);
+}
+
+/** `values` from `start`, placed on `months` (null where it has none). */
+function aligned(months: string[], start: string, values: number[]): (number | null)[] {
+  const offset = monthIndex(start) - monthIndex(months[0]);
+  return months.map((_, i) => (i >= offset && i - offset < values.length ? values[i - offset] : null));
+}
+
+/** Several portfolios' drawdowns: one line each, in its colour, with the crises shaded. */
+export function drawdownCompareOption(
+  portfolios: (Compared & { drawdowns: Backtest["drawdowns"] })[],
+  crises: Crisis[],
+  width = Infinity,
+): EChartsOption {
+  const ends = portfolios.map((p) => monthFromIndex(monthIndex(p.drawdowns.start) + p.drawdowns.values.length - 1));
+  const months = spanMonths(portfolios.map((p) => p.drawdowns.start), ends);
+  const first = monthIndex(months[0]);
+  const shown = crisesWithin(crises, months[0], months[months.length - 1]);
+  const during = (month: string) => {
+    const index = monthIndex(month);
+    return shown.filter((c) => c.from <= index && index <= c.to).map((c) => c.name);
+  };
+  return {
+    ...base(),
+    grid: { left: 52, right: 12, top: 12, bottom: 28 },
+    tooltip: {
+      ...tooltip,
+      trigger: "axis",
+      axisPointer: { type: "line", lineStyle: { color: COLORS.muted, width: 1 } },
+      formatter: (params: any) => {
+        const list = (Array.isArray(params) ? params : [params]).filter((p: any) => p.value != null);
+        if (!list.length) return "";
+        const month = list[0].name;
+        return (
+          `<span style="color:${COLORS.muted}">${monthName(month)}</span>` +
+          list.map((p: any) => `<br/>${p.seriesName}: <b>${p.value === 0 ? "at a peak" : pct(p.value, 1)}</b>`).join("") +
+          during(month).map((n) => `<br/><span style="color:${COLORS.muted}">During: ${n}</span>`).join("")
+        );
+      },
+    },
+    xAxis: { ...monthAxis(months, width - 52 - 12), boundaryGap: false },
+    yAxis: { ...valueAxis((v) => pct(v, 0)), max: 0 },
+    series: portfolios.map((p, i) => ({
+      type: "line" as const,
+      name: p.name,
+      data: aligned(months, p.drawdowns.start, p.drawdowns.values),
+      showSymbol: false,
+      connectNulls: false,
+      lineStyle: { color: COLORS.series[p.slot], width: 2, join: "round" as const, cap: "round" as const },
+      itemStyle: { color: COLORS.series[p.slot] },
+      z: 3 - i,
+      ...(i === 0
+        ? {
+            markArea: {
+              silent: true,
+              itemStyle: { color: COLORS.band },
+              data: shown.map((c) => [{ xAxis: c.from - first }, { xAxis: c.to - first }]) as any,
+            },
+          }
+        : {}),
+    })),
+  };
+}
+
 /**
  * The CAGR of every `years`-year window: on the left, a box plot of their spread; on the
  * right, a bar for each window by the month it ends. Both share one y scale (including
@@ -363,6 +526,7 @@ export function rollingOption(
   all: Backtest["rolling"],
   rolling: Backtest["rolling"][number],
   fixedFrom: number,
+  width: number,
 ): EChartsOption {
   const ends = monthsFrom(rolling.first_end, rolling.values.length);
   const years = rolling.years;
@@ -412,7 +576,7 @@ export function rollingOption(
         axisPointer: { type: "none" },
       },
       {
-        ...monthAxis(ends),
+        ...monthAxis(ends, width - (width <= 560 ? 44 + 72 + gap + 8 : 52 + boxWidth + gap + 12)),
         gridIndex: 1,
         axisPointer: { type: "line", lineStyle: { color: COLORS.muted, width: 1 } },
       },
@@ -433,10 +597,8 @@ export function rollingOption(
     ],
   };
   // on a phone, a narrower box with only the median labelled (left of it; the tooltip
-  // has the whisker ends), and fewer years labelled under the bars
+  // has the whisker ends)
   const narrow = 72;
-  const span = ends.length / 12;
-  const step = [1, 2, 5, 10].find((s) => span / s <= 4) ?? 20;
   return {
     baseOption: option,
     media: [
@@ -446,14 +608,6 @@ export function rollingOption(
           grid: [
             { left: 44, width: narrow },
             { left: 44 + narrow + gap, right: 8 },
-          ],
-          xAxis: [
-            {},
-            {
-              axisLabel: {
-                interval: (_: number, value: string) => value.endsWith("-01") && Number(value.slice(0, 4)) % step === 0,
-              },
-            },
           ],
           // in boxSeries' order: box, worst, best, median, 95th, 5th
           series: [
@@ -475,7 +629,12 @@ export function rollingOption(
  * inside, whiskers 5th to 95th), dots for the worst and best, and labels for the worst,
  * best, median and whisker ends. Series order: box, worst, best, median, 95th, 5th.
  */
-function boxSeries(boxes: Box[], gridIndex: number): any[] {
+function boxSeries(
+  boxes: Box[],
+  gridIndex: number,
+  colors: string[] = boxes.map(() => COLORS.blue),
+  labels: "all" | "median" | "p5" | "none" = "all",
+): any[] {
   // the median's value sits right of the box (up to 48px wide) and the whisker ends'
   // values left of it, so they never collide however short the box; the worst and best
   // dots' labels sit below and above them
@@ -488,12 +647,12 @@ function boxSeries(boxes: Box[], gridIndex: number): any[] {
     fontSize: 11,
     formatter: (p: any) => pct(p.value[1], 1),
   });
-  const marks = (pick: (b: Box) => number, position: Side, size: number) => ({
+  const marks = (pick: (b: Box) => number, position: Side, size: number, shown = labels === "all") => ({
     type: "scatter" as const,
     symbolSize: size,
-    itemStyle: { color: COLORS.blue, borderColor: COLORS.surface, borderWidth: 2 },
-    label: label(position),
-    data: boxes.map((b, i) => [i, pick(b)]),
+    itemStyle: { borderColor: COLORS.surface, borderWidth: 2 },
+    label: { ...label(position), show: shown },
+    data: boxes.map((b, i) => ({ value: [i, pick(b)], itemStyle: { color: colors[i] } })),
     xAxisIndex: gridIndex,
     yAxisIndex: gridIndex,
     tooltip: { show: false },
@@ -505,14 +664,17 @@ function boxSeries(boxes: Box[], gridIndex: number): any[] {
       xAxisIndex: gridIndex,
       yAxisIndex: gridIndex,
       boxWidth: [16, 48],
-      itemStyle: { color: `${COLORS.blue}33`, borderColor: COLORS.blue, borderWidth: 1.5 },
-      data: boxes.map((b) => [b.p5, b.p25, b.p50, b.p75, b.p95]),
+      itemStyle: { borderWidth: 1.5 },
+      data: boxes.map((b, i) => ({
+        value: [b.p5, b.p25, b.p50, b.p75, b.p95],
+        itemStyle: { color: `${colors[i]}33`, borderColor: colors[i] },
+      })),
     },
     marks((b) => b.min, "bottom", 8),
     marks((b) => b.max, "top", 8),
-    { ...marks((b) => b.p50, "right", 0), z: 4 },
+    { ...marks((b) => b.p50, "right", 0, labels === "all" || labels === "median"), z: 4 },
     { ...marks((b) => b.p95, "left", 0), z: 4 },
-    { ...marks((b) => b.p5, "left", 0), z: 4 },
+    { ...marks((b) => b.p5, "left", 0, labels === "all" || labels === "p5"), z: 4 },
   ];
 }
 
@@ -590,6 +752,199 @@ export function withdrawalOption(retirement: Retirement): EChartsOption {
   );
 }
 
+/** A y range for box plots and their dots, padded for the labels above and below. */
+function boxRange(boxes: Box[], withZero: boolean) {
+  const low = Math.min(...boxes.map((b) => b.min));
+  const high = Math.max(...boxes.map((b) => b.max));
+  const pad = 0.08 * (high - low || 0.01);
+  return withZero ? niceRange(Math.min(0, low - pad), Math.max(0, high + pad)) : niceRange(low - pad, high + pad);
+}
+
+/**
+ * Several portfolios' `years`-year rolling CAGRs: on the left a box plot each, on the right
+ * their bars side by side by the month the window ends, in the portfolios' colours. The y scale
+ * is shared, and fixed for windows of `fixedFrom` years or more (see rollingOption).
+ * Portfolios with too little history for `years`-year windows are left out.
+ */
+export function rollingCompareOption(
+  portfolios: (Compared & { all: Backtest["rolling"] })[],
+  years: number,
+  fixedFrom: number,
+  width: number,
+): EChartsOption {
+  const withWindow = portfolios
+    .map((p) => ({ ...p, rolling: p.all.find((r) => r.years === years) }))
+    .filter((p): p is typeof p & { rolling: Backtest["rolling"][number] } => p.rolling != null);
+  const scaled =
+    years >= fixedFrom
+      ? withWindow.flatMap((p) => p.all.filter((r) => r.years >= fixedFrom).map((r) => r.box))
+      : withWindow.map((p) => p.rolling.box);
+  const range = boxRange(scaled, true);
+  const ends = withWindow.map((p) => monthFromIndex(monthIndex(p.rolling.first_end) + p.rolling.values.length - 1));
+  const months = spanMonths(
+    withWindow.map((p) => p.rolling.first_end),
+    ends,
+  );
+  // a box every 60 pixels; on a phone, every 40, leaving room for the bars
+  const boxWidth = width <= 560 ? 24 + 30 * withWindow.length : 40 + 60 * withWindow.length;
+  const gap = 12;
+  const boxes = withWindow.map((p) => p.rolling.box);
+  const colors = withWindow.map((p) => COLORS.series[p.slot]);
+  const yAxis = (index: number) => ({
+    ...valueAxis((v) => pct(v, 0)),
+    ...range,
+    gridIndex: index,
+    axisLabel: { color: COLORS.muted, formatter: (v: number) => pct(v, 0), show: index === 0 },
+  });
+  const boxTooltip = {
+    ...tooltip,
+    trigger: "item" as const,
+    formatter: (p: any) =>
+      boxTable(boxes[p.dataIndex], `${withWindow[p.dataIndex].name}: ${years}-year windows (${boxes[p.dataIndex].count})`),
+  };
+  return {
+    ...base(),
+    grid: [
+      { left: 52, width: boxWidth, top: 28, bottom: 28 },
+      { left: 52 + boxWidth + gap, right: 12, top: 28, bottom: 28 },
+    ],
+    tooltip: {
+      ...tooltip,
+      trigger: "axis",
+      formatter: (params: any) => {
+        const list = (Array.isArray(params) ? params : [params]).filter((p: any) => p.seriesType === "bar" && p.value != null);
+        if (!list.length) return "";
+        const end = list[0].name as string;
+        const from = monthName(monthFromIndex(monthIndex(end) - 12 * years));
+        return (
+          `<span style="color:${COLORS.muted}">${years} year${years === 1 ? "" : "s"} from ${from} to ${monthName(end)}</span>` +
+          list.map((p: any) => `<br/>${p.seriesName}: <b>${pct(p.value, 1)}</b> a year`).join("")
+        );
+      },
+    },
+    xAxis: [
+      {
+        type: "category",
+        gridIndex: 0,
+        data: withWindow.map((p) => p.name),
+        axisLine: { lineStyle: { color: COLORS.axis } },
+        axisTick: { show: false },
+        axisLabel: { show: false },
+        axisPointer: { type: "none" },
+      },
+      {
+        ...monthAxis(months, width - 52 - boxWidth - gap - 12),
+        gridIndex: 1,
+        axisPointer: { type: "line", lineStyle: { color: COLORS.muted, width: 1 } },
+      },
+    ],
+    yAxis: [yAxis(0), yAxis(1)],
+    series: [
+      ...boxSeries(boxes, 0, colors, "none").map((series: any, i: number) => (i === 0 ? { ...series, tooltip: boxTooltip } : series)),
+      ...withWindow.map((p) => ({
+        type: "bar" as const,
+        name: p.name,
+        xAxisIndex: 1,
+        yAxisIndex: 1,
+        data: aligned(months, p.rolling.first_end, p.rolling.values),
+        barGap: "0%",
+        barCategoryGap: "15%",
+        itemStyle: { color: COLORS.series[p.slot] },
+      })),
+    ],
+  };
+}
+
+/** Below this width (a phone held upright), withdrawalCompareOption stacks its panels. */
+export const STACK_BELOW = 560;
+
+/** withdrawalCompareOption's height for a chart `width` pixels wide. */
+export function withdrawalCompareHeight(width: number): number {
+  return width < STACK_BELOW ? 600 : 380;
+}
+
+/** Several portfolios' safe and perpetual withdrawal rates: two panels, a box per
+ * portfolio in each, on one y scale, in the portfolios' colours. Side by side, each panel
+ * only as wide as its boxes need; one above the other on a narrow screen. */
+export function withdrawalCompareOption(portfolios: (Compared & { retirement: Retirement })[], width: number): EChartsOption {
+  const all = portfolios.flatMap((p) => [p.retirement.safe_box, p.retirement.perpetual_box]);
+  const range = boxRange(all, false);
+  const colors = portfolios.map((p) => COLORS.series[p.slot]);
+  const panels = [
+    { label: WITHDRAWAL_LABELS[0], boxes: portfolios.map((p) => p.retirement.safe_box) },
+    { label: WITHDRAWAL_LABELS[1], boxes: portfolios.map((p) => p.retirement.perpetual_box) },
+  ];
+  const simulations = portfolios[0].retirement.simulations.toLocaleString("en-IN");
+  const panelTooltip = (boxes: Box[], label: string) => ({
+    ...tooltip,
+    trigger: "item" as const,
+    formatter: (p: any) =>
+      boxTable(boxes[p.dataIndex], `${portfolios[p.dataIndex].name}: ${label.toLowerCase()} (${simulations} retirements)`),
+  });
+  const left = 52;
+  const right = 12;
+  const stacked = width < STACK_BELOW;
+  let grids: { left: number; width: number; top: number; height: number }[];
+  let panel: number; // a panel's width: `spacing` pixels a box, and a little more
+  if (stacked) {
+    const height = withdrawalCompareHeight(width);
+    const below = 36; // the panel's title
+    const each = (height - 28 - 2 * below - 12) / 2;
+    panel = width - left - 40; // room right of the last box for its median's label
+    grids = [
+      { left, width: panel, top: 28, height: each },
+      { left, width: panel, top: 28 + each + below + 12, height: each },
+    ];
+  } else {
+    const gap = 64;
+    // the boxes spread out as the screen widens: 12% of the width a box (64 to 120 pixels),
+    // at most half the chart each; the pair centred
+    const spacing = Math.min(120, Math.max(64, 0.12 * width));
+    panel = Math.min((width - left - right - gap) / 2, 32 + spacing * portfolios.length);
+    const start = Math.max(left, (width - 2 * panel - gap) / 2);
+    grids = [
+      { left: start, width: panel, top: 28, height: 380 - 28 - 36 },
+      { left: start + panel + gap, width: panel, top: 28, height: 380 - 28 - 36 },
+    ];
+  }
+  // Only the 5th percentile (the headline rate) is labelled, left of its whisker end, where
+  // there's room for it before the next box: the label reaches about 62 pixels left of the
+  // box's centre, and the box to its left is up to 24 pixels wide each side of its own.
+  // Otherwise the tooltip has it.
+  const LABEL_ROOM = 90;
+  const labelled = panel / portfolios.length >= LABEL_ROOM;
+  return {
+    ...base(),
+    grid: grids,
+    tooltip: { ...tooltip, trigger: "item" },
+    xAxis: panels.map((p, i) => ({
+      type: "category" as const,
+      gridIndex: i,
+      data: portfolios.map((q) => q.name),
+      name: p.label,
+      nameLocation: "middle" as const,
+      nameGap: 14,
+      nameTextStyle: { color: COLORS.strong, fontSize: 14 },
+      axisLine: { lineStyle: { color: COLORS.axis } },
+      axisTick: { show: false },
+      // no names under the boxes: the key above the chart gives each portfolio's colour
+      axisLabel: { show: false },
+    })),
+    yAxis: panels.map((_, i) => ({
+      ...valueAxis((v) => pct(v, 1)),
+      ...range,
+      gridIndex: i,
+      // side by side, the second panel reads off the first one's scale
+      axisLabel: { color: COLORS.muted, formatter: (v: number) => pct(v, 1), show: stacked || i === 0 },
+    })),
+    series: panels.flatMap((p, i) =>
+      boxSeries(p.boxes, i, colors, labelled ? "p5" : "none").map((series: any, j: number) =>
+        j === 0 ? { ...series, tooltip: panelTooltip(p.boxes, p.label) } : series,
+      ),
+    ),
+  };
+}
+
 // ---------------------------------------------------------------- the universe
 
 export const CLOUD_LABELS: Record<Cloud["x"] | Cloud["y"], string> = {
@@ -614,18 +969,24 @@ function niceRange(low: number, high: number): { min: number; max: number; inter
   return { min: round(Math.floor(low / step + 1e-9) * step), max: round(Math.ceil(high / step - 1e-9) * step), interval: step };
 }
 
+/** A portfolio on the universe's charts: its point (null if it can't be placed) and its
+ * weights (asset id to %). */
+export interface Placed extends Compared {
+  point: UniversePoint | null;
+  weights: Record<string, number>;
+}
+
 /**
  * The universe on one risk-vs-return chart: a density map of every portfolio (gray), its
- * frontier (a line), each asset on its own (red circles, named on hover) and the
- * visitor's portfolio (a blue diamond), if it can be placed. When the portfolio holds more than
- * one asset, those assets are green circles (`held`: id to weight in %).
+ * frontier (a line), each asset on its own (rings, named on hover) and each of the visitor's
+ * portfolios (a diamond, in its colour), if it can be placed. The assets of a portfolio of
+ * more than one are circles in its colour; one held by several is a circle for each, nested.
  */
 export function universeOption(
   cloud: Cloud,
-  point: UniversePoint | null,
+  portfolios: Placed[],
   assetNames: Record<string, string>,
   kind: "real" | "nominal",
-  held: Record<string, number> = {},
 ): EChartsOption {
   const [x0, x1] = cloud.x_range;
   const [y0, y1] = cloud.y_range;
@@ -645,18 +1006,42 @@ export function universeOption(
   const values = (x: number, y: number) =>
     `<span style="color:${COLORS.muted}">${xLabel}</span> <b>${pct(x, 1)}</b><br/>` +
     `<span style="color:${COLORS.muted}">${yLabel}</span> <b>${pct(y, 1)}</b>`;
-  const mine = point && point[cloud.x] != null && point[cloud.y] != null ? [point[cloud.x]!, point[cloud.y]!] : null;
-  // the axes cover the cloud, and the portfolio if it lies outside it
-  const fit = (low: number, high: number, value: number | undefined) =>
-    niceRange(value == null ? low : Math.min(low, value), value == null ? high : Math.max(high, value));
-  const xRange = fit(x0, x1, mine?.[0]);
-  const yRange = fit(y0, y1, mine?.[1]);
-  const highlight = Object.values(held).filter((w) => w > 0).length > 1;
-  const isHeld = (id: string) => highlight && (held[id] ?? 0) > 0;
-  const toPoint = ([id, [x, y]]: [string, [number, number]]) => ({ name: assetNames[id] ?? id, id, value: [x, y] });
+  const placed = portfolios
+    .map((p) => ({ ...p, at: p.point && p.point[cloud.x] != null && p.point[cloud.y] != null ? [p.point[cloud.x]!, p.point[cloud.y]!] : null }))
+    .filter((p): p is typeof p & { at: number[] } => p.at != null);
+  // the axes cover the cloud, and the portfolios if they lie outside it
+  const xs = placed.map((p) => p.at[0]);
+  const ys = placed.map((p) => p.at[1]);
+  const xRange = niceRange(Math.min(x0, ...xs), Math.max(x1, ...xs));
+  const yRange = niceRange(Math.min(y0, ...ys), Math.max(y1, ...ys));
+  // each asset's holders among the portfolios of more than one asset (a portfolio of one is
+  // its asset), in the portfolios' order
+  const mixed = portfolios.filter((p) => Object.values(p.weights).filter((w) => w > 0).length > 1);
+  const holders = (id: string) => mixed.filter((p) => (p.weights[id] ?? 0) > 0);
+  const several = portfolios.length > 1;
+  const name = (p: Placed) => (several ? p.name : "Your portfolio");
   const entries = Object.entries(cloud.assets) as [string, [number, number]][];
-  const assets = entries.filter(([id]) => !isHeld(id)).map(toPoint);
-  const mineAssets = entries.filter(([id]) => isHeld(id)).map(toPoint);
+  const assets = entries.filter(([id]) => !holders(id).length).map(([id, value]) => ({ name: assetNames[id] ?? id, value }));
+  const holdings = (id: string) =>
+    holders(id)
+      .map((p) => `${p.weights[id]}% of ${name(p)}`)
+      .join("<br/>");
+  // An asset several portfolios hold is a circle for each, one inside the other: the first
+  // holder's largest, at the back.
+  const ASSET_SIZE = 10;
+  const ring = 5;
+  const groups = portfolios.map((p) => {
+    const held = entries
+      .filter(([id]) => holders(id).includes(p))
+      .map(([id, value]) => {
+        const all = holders(id);
+        const behind = all.length - 1 - all.indexOf(p);
+        return { name: assetNames[id] ?? id, id, value, symbol: "circle", symbolSize: ASSET_SIZE + ring * behind };
+      });
+    const at = placed.find((q) => q.slot === p.slot)?.at;
+    const diamond = at ? [{ name: name(p), id: "", value: at, symbol: "diamond", symbolSize: 16 }] : [];
+    return { p, data: [...held, ...diamond] };
+  });
   return {
     ...base(),
     grid: { left: 56, right: 16, top: 16, bottom: 52 },
@@ -716,40 +1101,46 @@ export function universeOption(
         lineStyle: { color: COLORS.strong, width: 1.5, opacity: 0.8 },
         tooltip: { show: false },
       },
+      // the assets no portfolio holds: rings, so they don't compete with the portfolios' colours
       {
         type: "scatter",
         data: assets,
         z: 3,
         symbol: "circle",
         symbolSize: 9,
-        itemStyle: { color: COLORS.asset, borderColor: COLORS.surface, borderWidth: 2 },
+        itemStyle: { color: COLORS.surface, borderColor: COLORS.strong, borderWidth: 1.5 },
         emphasis: { scale: 1.4 },
         tooltip: { formatter: (p: any) => `<b>${p.name}</b><br/>${values(p.value[0], p.value[1])}` },
       },
-      {
-        type: "scatter",
-        data: mineAssets,
-        z: 3,
-        symbol: "circle",
-        symbolSize: 9,
-        itemStyle: { color: COLORS.held, borderColor: COLORS.surface, borderWidth: 2 },
-        emphasis: { scale: 1.4 },
-        tooltip: {
-          formatter: (p: any) =>
-            `<b>${p.name}</b><br/><span style="color:${COLORS.muted}">${held[p.data.id]}% of your portfolio</span><br/>` +
-            values(p.value[0], p.value[1]),
-        },
-      },
-      {
-        type: "scatter",
-        data: mine ? [{ name: "Your portfolio", value: mine }] : [],
+      // each portfolio: its diamond and its assets' circles, in its colour. Hovering over any
+      // of them highlights them all (Chart.svelte does this for series whose id starts with
+      // "group:") and fades the rest.
+      ...groups.map(({ p, data }) => ({
+        type: "scatter" as const,
+        id: `group:${p.slot}`,
+        name: name(p),
+        data,
         z: 4,
-        symbol: "diamond",
-        symbolSize: 16,
-        itemStyle: { color: COLORS.portfolio, borderColor: COLORS.surface, borderWidth: 2 },
-        emphasis: { scale: 1.2 },
-        tooltip: { formatter: (p: any) => `<b>Your portfolio</b><br/>${values(p.value[0], p.value[1])}` },
-      },
+        itemStyle: { color: COLORS.series[p.slot], borderColor: COLORS.surface, borderWidth: 2 },
+        emphasis: { focus: "series" as const, scale: 1.5, itemStyle: { borderColor: COLORS.strong, borderWidth: 1.5 } },
+        blur: { itemStyle: { opacity: 0.25 } },
+        // with several portfolios, each diamond is named beside it
+        label: {
+          show: several,
+          position: "right" as const,
+          distance: 8,
+          color: COLORS.strong,
+          fontSize: 11,
+          formatter: (q: any) => (q.data.symbol === "diamond" ? q.name : ""),
+        },
+        tooltip: {
+          formatter: (q: any) =>
+            q.data.symbol === "diamond"
+              ? `<b>${q.name}</b><br/>${values(q.value[0], q.value[1])}`
+              : `<b>${q.name}</b><br/><span style="color:${COLORS.muted}">${holdings(q.data.id)}</span><br/>` +
+                values(q.value[0], q.value[1]),
+        },
+      })),
     ],
   };
 }

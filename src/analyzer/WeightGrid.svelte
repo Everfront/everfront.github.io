@@ -1,8 +1,16 @@
 <script lang="ts">
   // The portfolio: a whole-percent weight for each asset, grouped by category.
+  import type { Snippet } from "svelte";
   import type { Meta, Weights } from "./api";
 
-  let { meta, weights = $bindable() }: { meta: Meta; weights: Weights } = $props();
+  // `header` replaces the "Portfolio" heading (the analyzer puts its portfolio tabs there);
+  // `onpreset` is told the name of a preset when one is chosen
+  let {
+    meta,
+    weights = $bindable(),
+    header,
+    onpreset,
+  }: { meta: Meta; weights: Weights; header?: Snippet; onpreset?: (name: string) => void } = $props();
 
   const PRESETS: { name: string; weights: Weights }[] = [
     { name: "60/40: NIFTY 50 and gilts", weights: { nifty50_tri: 60, crisil_10y_gilt: 40 } },
@@ -28,9 +36,13 @@
   }
 </script>
 
-<section class="grid" aria-labelledby="portfolio-heading">
+<section class="grid" aria-label="Portfolio weights">
   <div class="bar">
-    <h2 id="portfolio-heading">Portfolio</h2>
+    {#if header}
+      {@render header()}
+    {:else}
+      <h2>Portfolio</h2>
+    {/if}
     <p class="total" class:ok={total === 100} aria-live="polite">
       <strong>{total}%</strong>
       {#if total < 100}
@@ -44,7 +56,13 @@
     </p>
     <div class="actions">
       {#each presets as preset (preset.name)}
-        <button type="button" onclick={() => (weights = { ...preset.weights })}>{preset.name}</button>
+        <button
+          type="button"
+          onclick={() => {
+            weights = { ...preset.weights };
+            onpreset?.(preset.name);
+          }}>{preset.name}</button
+        >
       {/each}
       <button type="button" onclick={() => (weights = {})}>Clear</button>
     </div>
@@ -134,17 +152,20 @@
     color: var(--text-strong);
     border-color: var(--gray);
   }
+  /* Columns of categories, each box under the one before (as many 330-pixel columns as fit;
+     one on a phone), the columns balanced in height: boxes of 1 to 10 assets don't leave the
+     gaps a grid's rows would, where each box is as tall as the tallest beside it. */
   .categories {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(min(330px, 100%), 1fr)); /* one column on a phone */
-    gap: 1rem;
+    columns: 330px;
+    column-gap: 1rem;
     margin-top: 1rem;
   }
   fieldset {
     border: 1px solid var(--line);
     border-radius: var(--radius);
     padding: 0.5rem 0.9rem 0.75rem;
-    margin: 0;
+    margin: 0 0 1rem;
+    break-inside: avoid; /* a category is never split between columns */
   }
   legend {
     color: var(--text-strong);

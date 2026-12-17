@@ -1,6 +1,6 @@
 // Client of the PortfolioAnalyzer API (PortfolioAnalyzer/src/portfolio_analyzer/api.py).
-// Results depend only on the API's `version`, the endpoint and the weights, so each is fetched once
-// per page view and kept in memory.
+// Results depend only on the API's `version`, the endpoint, the weights and the period, so each
+// is fetched once per page view and kept in memory.
 
 export type Weights = Record<string, number>; // asset id -> whole percent (0 = not held)
 
@@ -130,6 +130,10 @@ export function canonicalWeights(weights: Weights): string {
     .join(",");
 }
 
+function query(weights: string, period: Period): string {
+  return `w=${weights}` + (period.from ? `&from=${period.from}` : "") + (period.to ? `&to=${period.to}` : "");
+}
+
 export function parseWeights(text: string): Weights {
   const weights: Weights = {};
   for (const part of text.split(",")) {
@@ -138,6 +142,13 @@ export function parseWeights(text: string): Weights {
     if (id && Number.isInteger(value) && value > 0 && value <= 100) weights[id] = value;
   }
   return weights;
+}
+
+/** Months to measure a portfolio over, within its history (YYYY-MM, either optional): to
+ * compare portfolios over the months they share. The API ignores months outside the history. */
+export interface Period {
+  from?: string;
+  to?: string;
 }
 
 export class ApiError extends Error {}
@@ -157,12 +168,12 @@ export class Api {
   }
 
   /** Real returns (after inflation) by default; nominal if `real` is false. */
-  backtest(weights: string, real = true): Promise<Backtest> {
-    return this.result<Backtest>(real ? "backtest" : "backtest-nominal", weights);
+  backtest(weights: string, real = true, period: Period = {}): Promise<Backtest> {
+    return this.result<Backtest>(real ? "backtest" : "backtest-nominal", query(weights, period));
   }
 
-  retirement(weights: string): Promise<Retirement> {
-    return this.result<Retirement>("retirement", weights);
+  retirement(weights: string, period: Period = {}): Promise<Retirement> {
+    return this.result<Retirement>("retirement", query(weights, period));
   }
 
   /** The universe's clouds, real or nominal (only when `meta().universe` isn't null). */
@@ -170,9 +181,9 @@ export class Api {
     return this.result<Universe>(real ? "universe" : "universe-nominal", null);
   }
 
-  private async result<T>(kind: string, weights: string | null, retried = false): Promise<T> {
+  private async result<T>(kind: string, search: string | null, retried = false): Promise<T> {
     const { version } = await this.meta();
-    const key = weights === null ? `${version}/${kind}` : `${version}/${kind}?w=${weights}`;
+    const key = search === null ? `${version}/${kind}` : `${version}/${kind}?${search}`;
     let promise = this.results.get(key) as Promise<T> | undefined;
     if (!promise) {
       promise = this.fetchJson<T>(`/v1/${key}`);
@@ -185,7 +196,7 @@ export class Api {
       // the data was updated since the page loaded: get the new version and retry once
       if (!retried && error instanceof ApiError && error.message === "stale") {
         this.metaPromise = null;
-        return this.result<T>(kind, weights, true);
+        return this.result<T>(kind, search, true);
       }
       throw error;
     }

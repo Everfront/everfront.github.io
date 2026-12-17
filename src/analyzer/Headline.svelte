@@ -60,7 +60,9 @@
       <span class="value">{h ? duration(h.longest_drawdown.months) : "–"}</span>
       <span class="note">
         {#if h?.longest_drawdown.peak}
-          from {monthName(h.longest_drawdown.peak)}{h.longest_drawdown.recovery ? "" : ", not yet recovered"}
+          {h.longest_drawdown.recovery
+            ? `${monthName(h.longest_drawdown.peak)} to ${monthName(h.longest_drawdown.recovery)}`
+            : `from ${monthName(h.longest_drawdown.peak)}, not yet recovered`}
         {/if}
       </span>
     </div>
