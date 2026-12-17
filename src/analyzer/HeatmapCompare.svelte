@@ -6,7 +6,8 @@
   // middle portfolio hidden) a padlock appears: locked, they move as one, to compare the first
   // portfolio with the last.
   import Chart from "./charts/Chart.svelte";
-  import { HEATMAP_GRID, heatmapLayerOption, type Compared, type HeatmapGrid } from "./charts/options";
+  import { HEATMAP_GRID, heatmapLayerOption, heldFor, type Compared, type HeatmapGrid } from "./charts/options";
+  import { monthName, pct } from "./format";
 
   let {
     grid,
@@ -30,7 +31,7 @@
   // one chart per portfolio, rebuilt only when the data or the theme change
   const layers = $derived.by(() => {
     void theme;
-    return portfolios.map((_, k) => heatmapLayerOption(grid, portfolios, k, real));
+    return portfolios.map((_, k) => heatmapLayerOption(grid, k, real));
   });
 
   // dividers[i]: the first column of portfolio i + 1. Where the visitor put the lines is kept
@@ -58,8 +59,16 @@
   const from = (k: number) => (k === 0 ? 0 : dividers[k - 1]);
   const to = (k: number) => (k === portfolios.length - 1 ? columns : dividers[k]);
   const years = (column: number) => (column < columns ? grid.held[column] / 12 : grid.held[columns - 1] / 12 + 0.25);
+  // The same positions in CSS, as shares of the chart's width: they follow a change of width
+  // (a phone rotated) in the same frame. In pixels they'd keep the old width for a few frames,
+  // reaching past a narrowed screen, and a phone would zoom out to show them and stay zoomed out.
+  const { left: L, right: R } = HEATMAP_GRID;
+  const cssX = (column: number) => `calc(${L}px + (100% - ${L + R}px) * ${column / columns})`;
+  const cssSpan = (n: number) => `calc((100% - ${L + R}px) * ${n / columns})`;
   const clip = (k: number) =>
-    k === 0 ? "none" : `inset(0 ${k === portfolios.length - 1 ? 0 : width - x(to(k))}px 0 ${x(from(k))}px)`;
+    k === 0
+      ? "none"
+      : `inset(0 ${k === portfolios.length - 1 ? "0px" : `calc(${R}px + (100% - ${L + R}px) * ${1 - to(k) / columns})`} 0 ${cssX(from(k))})`;
 
   /** Move divider `i` to `column`, between its neighbours; locked, both move together. Lines
    * that meet but aren't locked come apart: the one on the side it moves to follows. */
@@ -115,6 +124,75 @@
     move(i, next);
   }
 
+  // ---- the cell under the pointer, or the one tapped: one for all the layers, with its tooltip
+
+  const rows = $derived(grid.starts.length);
+  const plotHeight = $derived(height - HEATMAP_GRID.top - HEATMAP_GRID.bottom);
+  const cellWidth = $derived(plot / columns);
+  const cellHeight = $derived(plotHeight / rows);
+  let selected = $state<{ column: number; row: number } | null>(null);
+  // the portfolio whose columns hold `column`
+  const owner = (column: number) => dividers.filter((d) => column >= d).length;
+
+  function cellAt(event: PointerEvent | MouseEvent) {
+    const r = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const column = Math.floor(((event.clientX - r.left) / r.width) * columns);
+    const row = Math.floor(((event.clientY - r.top) / r.height) * rows);
+    if (column < 0 || column >= columns || row < 0 || row >= rows) return null;
+    // no cell where the window runs past the data
+    return grid.values[owner(column)][row][column] == null ? null : { column, row };
+  }
+
+  // a mouse selects the cell under it; touch selects the cell tapped (a click, so that
+  // scrolling past the heatmap selects nothing), and a second tap, or one elsewhere, clears it
+  let pointer = "mouse";
+  let hit: HTMLDivElement;
+  function hover(event: PointerEvent) {
+    pointer = event.pointerType;
+    if (pointer === "mouse") selected = cellAt(event);
+  }
+  function tap(event: MouseEvent) {
+    if (pointer === "mouse") return;
+    const cell = cellAt(event);
+    selected = cell && selected && cell.column === selected.column && cell.row === selected.row ? null : cell;
+  }
+  // a touch anywhere but on the cells (the labels, a line's handle, the rest of the page)
+  $effect(() => {
+    if (!selected) return;
+    const away = (event: PointerEvent) => {
+      if (event.target !== hit) selected = null;
+    };
+    window.addEventListener("pointerdown", away);
+    return () => window.removeEventListener("pointerdown", away);
+  });
+  // a cell of the columns the lines no longer give it, or of a grid that changed
+  $effect(() => {
+    if (selected && (selected.column >= columns || selected.row >= rows)) selected = null;
+  });
+
+  const tip = $derived.by(() => {
+    if (!selected) return null;
+    const { column, row } = selected;
+    const shown = owner(column);
+    return {
+      lines: portfolios.map((p, k) => ({ name: p.name, value: pct(grid.values[k][row][column], 1), shown: k === shown })),
+      note: `a year, ${heldFor(grid.held[column])} from ${monthName(grid.starts[row])}`,
+    };
+  });
+  // the tooltip beside the cell (right of it, or left where there's no room) and above it
+  // (or below, near the top), always within the chart
+  let tipWidth = $state(0);
+  let tipHeight = $state(0);
+  const cellLeft = $derived(selected ? x(selected.column) : 0);
+  const cellTop = $derived(selected ? HEATMAP_GRID.top + selected.row * cellHeight : 0);
+  const tipLeft = $derived.by(() => {
+    const right = cellLeft + cellWidth + 12;
+    const left = cellLeft - tipWidth - 12;
+    const at = right + tipWidth <= width ? right : left >= 0 ? left : width - tipWidth;
+    return Math.max(0, at);
+  });
+  const tipTop = $derived(cellTop - tipHeight - 8 >= 0 ? cellTop - tipHeight - 8 : cellTop + cellHeight + 8);
+
   // the handles: one per divider, or one for both where they meet
   const handles = $derived(together ? [0] : dividers.map((_, i) => i));
   const between = (i: number) =>
@@ -136,7 +214,7 @@
   <div class="regions" aria-hidden="true">
     {#each portfolios as p, k (p.slot)}
       {#if to(k) > from(k)}
-        <span style:left="{x(from(k))}px" style:width="{x(to(k)) - x(from(k))}px">{p.name}</span>
+        <span style:left={cssX(from(k))} style:width={cssSpan(to(k) - from(k))}>{p.name}</span>
       {/if}
     {/each}
   </div>
@@ -146,12 +224,43 @@
         <Chart {option} {height} {stale} {label} decorative={k > 0} />
       </div>
     {/each}
+    <!-- the pointer's cells: over the layers, under the lines' handles -->
+    <div
+      bind:this={hit}
+      class="hit"
+      aria-hidden="true"
+      style:left="{L}px"
+      style:right="{R}px"
+      style:top="{HEATMAP_GRID.top}px"
+      style:height="{plotHeight}px"
+      onpointermove={hover}
+      onpointerdown={(e) => (pointer = e.pointerType)}
+      onpointerleave={(e) => {
+        if (e.pointerType === "mouse") selected = null;
+      }}
+      onclick={tap}
+    ></div>
+    {#if selected && tip}
+      <div
+        class="cell"
+        style:left={cssX(selected.column)}
+        style:top="{cellTop}px"
+        style:width={cssSpan(1)}
+        style:height="{cellHeight}px"
+      ></div>
+      <div class="tip" role="status" bind:clientWidth={tipWidth} bind:clientHeight={tipHeight} style:left="{tipLeft}px" style:top="{tipTop}px">
+        {#each tip.lines as line (line.name)}
+          <div class:shown={line.shown}>{line.name}: {line.value}</div>
+        {/each}
+        <div class="note">{tip.note}</div>
+      </div>
+    {/if}
     {#each handles as i (i)}
       {@const column = dividers[i]}
       <div
         class="divider"
         class:dragging={dragging === i}
-        style:left="{x(column)}px"
+        style:left={cssX(column)}
         style:top="{HEATMAP_GRID.top}px"
         style:bottom="{HEATMAP_GRID.bottom}px"
       >
@@ -213,6 +322,8 @@
   }
   .compare {
     position: relative;
+    /* nothing drawn here may widen the page (see cssX) */
+    overflow: clip;
     margin-top: 0.25rem;
   }
   .regions {
@@ -236,6 +347,35 @@
   .layer {
     position: absolute;
     inset: 0;
+  }
+  .hit {
+    position: absolute;
+    cursor: crosshair;
+  }
+  .cell {
+    position: absolute;
+    box-sizing: border-box;
+    border: 1.5px solid var(--text-strong);
+    pointer-events: none;
+  }
+  /* like the charts' ECharts tooltips */
+  .tip {
+    position: absolute;
+    z-index: 3;
+    max-width: 16rem;
+    padding: 0.45rem 0.65rem;
+    background: var(--bg-alt);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 13px;
+    line-height: 1.5;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+  .tip .shown {
+    color: var(--text-strong);
+    font-weight: 600;
   }
   .divider {
     position: absolute;

@@ -677,8 +677,8 @@
         <li><span class="dot asset"></span>Each asset on its own</li>
         {#each withBacktest as p (p.slot)}
           <li>
-            <span class="dot diamond" style:background={palette[p.slot]}></span>
-            {#if multiAsset.some((q) => q.slot === p.slot)}<span class="dot held" style:background={palette[p.slot]}></span>{/if}
+            <span class="dot diamond" style:background={palette[comparing ? p.slot : 0]}></span>
+            {#if multiAsset.some((q) => q.slot === p.slot)}<span class="dot held" style:background={palette[comparing ? p.slot : 0]}></span>{/if}
             {comparing ? p.name : "Your portfolio"}{#if multiAsset.some((q) => q.slot === p.slot)}&nbsp;and its assets{/if}
           </li>
         {/each}

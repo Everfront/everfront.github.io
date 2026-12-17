@@ -71,6 +71,11 @@ export function setChartTheme(theme: Theme) {
   Object.assign(tooltip, tooltipStyle());
 }
 
+/** Text for a tooltip's HTML: portfolio names are the visitor's (and a shared link's). */
+export function esc(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 
 function tooltipStyle() {
@@ -233,7 +238,7 @@ export function heatmapLegend(real: boolean) {
 }
 
 /** "5 years 3 months" */
-function heldFor(months: number): string {
+export function heldFor(months: number): string {
   const years = Math.floor(months / 12);
   const rest = months % 12;
   const part = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"}`;
@@ -358,33 +363,28 @@ export const HEATMAP_GRID = { left: 48, right: 12, top: 44, bottom: 8 };
  * each, so moving the boundaries between them never redraws a cell. A cell's tooltip gives
  * every portfolio's CAGR, the shown one's in bold.
  */
-export function heatmapLayerOption(grid: HeatmapGrid, portfolios: Compared[], shown: number, real: boolean): EChartsOption {
+export function heatmapLayerOption(grid: HeatmapGrid, shown: number, real: boolean): EChartsOption {
   const data: number[][] = [];
   grid.values[shown].forEach((row, start) =>
     row.forEach((value, column) => {
       if (value != null) data.push([column, start, value]);
     }),
   );
-  const formatter = ([column, start]: number[]) =>
-    portfolios
-      .map((p, k) => {
-        const value = pct(grid.values[k][start][column], 1);
-        return k === shown ? `<b>${p.name}: ${value}</b>` : `<span style="color:${COLORS.muted}">${p.name}: ${value}</span>`;
-      })
-      .join("<br/>") +
-    `<br/><span style="color:${COLORS.muted}">a year, ${heldFor(grid.held[column])} from ${monthName(grid.starts[start])}</span>`;
-  const option = heatmapBase(grid.starts, grid.held, data, real, formatter);
-  // Each layer is clipped to its portfolio's columns, which would clip a tooltip drawn inside
-  // it too (cut off at the line to its left): drawn on the page's body instead, it's whole.
-  const tooltip = { ...(option.tooltip as object), appendTo: "body" };
+  const option = heatmapBase(grid.starts, grid.held, data, real, () => "");
+  // A picture only: HeatmapCompare draws over the stack of layers and handles the pointer
+  // itself (one selected cell and one tooltip for all of them), as each chart's own would
+  // keep its own selection and be clipped with its layer.
+  const picture = {
+    ...option,
+    tooltip: { show: false },
+    series: (option.series as any[]).map((series) => ({ ...series, silent: true })),
+  };
   // Only the bottom layer (the first portfolio's, unclipped) draws the axes: drawn again by a
   // layer above, the same text would look brighter there, its anti-aliased edges doubled.
-  if (shown === 0) return { ...option, tooltip };
-  const xAxis = option.xAxis as object;
+  if (shown === 0) return picture;
   return {
-    ...option,
-    tooltip,
-    xAxis: { ...xAxis, name: "", axisLabel: { show: false } },
+    ...picture,
+    xAxis: { ...(option.xAxis as object), name: "", axisLabel: { show: false } },
     yAxis: { ...(option.yAxis as object), axisLabel: { show: false } },
   };
 }
@@ -485,7 +485,7 @@ export function drawdownCompareOption(
         const month = list[0].name;
         return (
           `<span style="color:${COLORS.muted}">${monthName(month)}</span>` +
-          list.map((p: any) => `<br/>${p.seriesName}: <b>${p.value === 0 ? "at a peak" : pct(p.value, 1)}</b>`).join("") +
+          list.map((p: any) => `<br/>${esc(p.seriesName)}: <b>${p.value === 0 ? "at a peak" : pct(p.value, 1)}</b>`).join("") +
           during(month).map((n) => `<br/><span style="color:${COLORS.muted}">During: ${n}</span>`).join("")
         );
       },
@@ -800,7 +800,7 @@ export function rollingCompareOption(
     ...tooltip,
     trigger: "item" as const,
     formatter: (p: any) =>
-      boxTable(boxes[p.dataIndex], `${withWindow[p.dataIndex].name}: ${years}-year windows (${boxes[p.dataIndex].count})`),
+      boxTable(boxes[p.dataIndex], `${esc(withWindow[p.dataIndex].name)}: ${years}-year windows (${boxes[p.dataIndex].count})`),
   };
   return {
     ...base(),
@@ -818,7 +818,7 @@ export function rollingCompareOption(
         const from = monthName(monthFromIndex(monthIndex(end) - 12 * years));
         return (
           `<span style="color:${COLORS.muted}">${years} year${years === 1 ? "" : "s"} from ${from} to ${monthName(end)}</span>` +
-          list.map((p: any) => `<br/>${p.seriesName}: <b>${pct(p.value, 1)}</b> a year`).join("")
+          list.map((p: any) => `<br/>${esc(p.seriesName)}: <b>${pct(p.value, 1)}</b> a year`).join("")
         );
       },
     },
@@ -879,7 +879,7 @@ export function withdrawalCompareOption(portfolios: (Compared & { retirement: Re
     ...tooltip,
     trigger: "item" as const,
     formatter: (p: any) =>
-      boxTable(boxes[p.dataIndex], `${portfolios[p.dataIndex].name}: ${label.toLowerCase()} (${simulations} retirements)`),
+      boxTable(boxes[p.dataIndex], `${esc(portfolios[p.dataIndex].name)}: ${label.toLowerCase()} (${simulations} retirements)`),
   });
   const left = 52;
   const right = 12;
@@ -1020,11 +1020,14 @@ export function universeOption(
   const holders = (id: string) => mixed.filter((p) => (p.weights[id] ?? 0) > 0);
   const several = portfolios.length > 1;
   const name = (p: Placed) => (several ? p.name : "Your portfolio");
+  // a portfolio's colour: its slot's when compared, the single portfolio's blue when alone
+  // (whichever slot it has, e.g. the last left of three)
+  const colour = (p: Placed) => (several ? COLORS.series[p.slot] : COLORS.blue);
   const entries = Object.entries(cloud.assets) as [string, [number, number]][];
   const assets = entries.filter(([id]) => !holders(id).length).map(([id, value]) => ({ name: assetNames[id] ?? id, value }));
   const holdings = (id: string) =>
     holders(id)
-      .map((p) => `${p.weights[id]}% of ${name(p)}`)
+      .map((p) => `${p.weights[id]}% of ${esc(name(p))}`)
       .join("<br/>");
   // An asset several portfolios hold is a circle for each, one inside the other: the first
   // holder's largest, at the back.
@@ -1110,7 +1113,7 @@ export function universeOption(
         symbolSize: 9,
         itemStyle: { color: COLORS.surface, borderColor: COLORS.strong, borderWidth: 1.5 },
         emphasis: { scale: 1.4 },
-        tooltip: { formatter: (p: any) => `<b>${p.name}</b><br/>${values(p.value[0], p.value[1])}` },
+        tooltip: { formatter: (p: any) => `<b>${esc(p.name)}</b><br/>${values(p.value[0], p.value[1])}` },
       },
       // each portfolio: its diamond and its assets' circles, in its colour. Hovering over any
       // of them highlights them all (Chart.svelte does this for series whose id starts with
@@ -1121,7 +1124,7 @@ export function universeOption(
         name: name(p),
         data,
         z: 4,
-        itemStyle: { color: COLORS.series[p.slot], borderColor: COLORS.surface, borderWidth: 2 },
+        itemStyle: { color: colour(p), borderColor: COLORS.surface, borderWidth: 2 },
         emphasis: { focus: "series" as const, scale: 1.5, itemStyle: { borderColor: COLORS.strong, borderWidth: 1.5 } },
         blur: { itemStyle: { opacity: 0.25 } },
         // with several portfolios, each diamond is named beside it
@@ -1136,8 +1139,8 @@ export function universeOption(
         tooltip: {
           formatter: (q: any) =>
             q.data.symbol === "diamond"
-              ? `<b>${q.name}</b><br/>${values(q.value[0], q.value[1])}`
-              : `<b>${q.name}</b><br/><span style="color:${COLORS.muted}">${holdings(q.data.id)}</span><br/>` +
+              ? `<b>${esc(q.name)}</b><br/>${values(q.value[0], q.value[1])}`
+              : `<b>${esc(q.name)}</b><br/><span style="color:${COLORS.muted}">${holdings(q.data.id)}</span><br/>` +
                 values(q.value[0], q.value[1]),
         },
       })),
