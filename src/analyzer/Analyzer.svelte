@@ -146,6 +146,15 @@
   const withBacktest = $derived(portfolios.filter((p): p is Portfolio & { backtest: Backtest } => p.backtest !== null));
   const withRetirement = $derived(portfolios.filter((p): p is Portfolio & { retirement: Retirement } => p.retirement !== null));
   const several = $derived(entries.length > 1);
+  // the names of complete portfolios with the same weights, in groups of two or more, in tab order
+  const duplicates = $derived.by(() => {
+    const groups = new Map<string, string[]>();
+    for (const p of portfolios) {
+      if (!p.valid) continue;
+      groups.set(p.canonical, [...(groups.get(p.canonical) ?? []), p.name]);
+    }
+    return [...groups.values()].filter((names) => names.length > 1);
+  });
   const current = $derived(portfolios[active] ?? null);
   const backtestStale = $derived(withBacktest.some((p) => p.backtestStale));
   const retirementStale = $derived(withRetirement.some((p) => p.retirementStale));
@@ -500,13 +509,24 @@
   </ul>
 {/snippet}
 
+{#snippet sameWarning()}
+  <!-- portfolios with the same weights: comparing them shows the same results twice -->
+  {#each duplicates as names (names.join())}
+    <p class="warning" role="status">
+      <strong>{listed(names)} {names.length === 2 ? "are the same portfolio" : "are all the same portfolio"}.</strong>
+      {names.length === 2 ? "Both have" : "They all have"} the same weights, so their results are identical. Change
+      the weights of {names.length === 2 ? "one of them" : "all but one of them"} to compare different portfolios.
+    </p>
+  {/each}
+{/snippet}
+
 {#if loadError}
   <p class="error" role="alert">{loadError}</p>
 {:else if !meta}
   <p class="muted">Loading the assets…</p>
 {:else}
   {#if entries[active]}
-    <WeightGrid {meta} bind:weights={entries[active].weights} header={tabs} onpreset={namePreset} />
+    <WeightGrid {meta} bind:weights={entries[active].weights} header={tabs} notice={sameWarning} onpreset={namePreset} />
   {/if}
 
   {#if error}

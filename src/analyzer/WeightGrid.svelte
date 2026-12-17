@@ -9,8 +9,16 @@
     meta,
     weights = $bindable(),
     header,
+    notice,
     onpreset,
-  }: { meta: Meta; weights: Weights; header?: Snippet; onpreset?: (name: string) => void } = $props();
+  }: {
+    meta: Meta;
+    weights: Weights;
+    header?: Snippet;
+    // shown under the bar, above the assets (the analyzer's warning about identical portfolios)
+    notice?: Snippet;
+    onpreset?: (name: string) => void;
+  } = $props();
 
   const PRESETS: { name: string; weights: Weights }[] = [
     { name: "60/40: NIFTY 50 and gilts", weights: { nifty50_tri: 60, crisil_10y_gilt: 40 } },
@@ -67,6 +75,7 @@
       <button type="button" onclick={() => (weights = {})}>Clear</button>
     </div>
   </div>
+  {@render notice?.()}
 
   <div class="categories">
     {#each meta.categories as category (category.id)}

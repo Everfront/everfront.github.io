@@ -9,6 +9,7 @@ import {
   TooltipComponent,
   VisualMapPiecewiseComponent,
 } from "echarts/components";
+import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
 
 echarts.use([
@@ -23,6 +24,8 @@ echarts.use([
   VisualMapPiecewiseComponent,
   MarkAreaComponent,
   AriaComponent,
+  // moves the point clouds' portfolio names apart where they would overlap
+  LabelLayout,
   CanvasRenderer,
 ]);
 

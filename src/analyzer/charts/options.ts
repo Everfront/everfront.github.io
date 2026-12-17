@@ -1042,7 +1042,9 @@ export function universeOption(
         return { name: assetNames[id] ?? id, id, value, symbol: "circle", symbolSize: ASSET_SIZE + ring * behind };
       });
     const at = placed.find((q) => q.slot === p.slot)?.at;
-    const diamond = at ? [{ name: name(p), id: "", value: at, symbol: "diamond", symbolSize: 16 }] : [];
+    const diamond = at
+      ? [{ name: name(p), id: "", value: at, symbol: "diamond", symbolSize: 16, label: { show: several } }]
+      : [];
     return { p, data: [...held, ...diamond] };
   });
   return {
@@ -1125,17 +1127,36 @@ export function universeOption(
         data,
         z: 4,
         itemStyle: { color: colour(p), borderColor: COLORS.surface, borderWidth: 2 },
-        emphasis: { focus: "series" as const, scale: 1.5, itemStyle: { borderColor: COLORS.strong, borderWidth: 1.5 } },
+        // full opacity when highlighted: without it, marks faded by an earlier hover (over
+        // another portfolio, or its name) would keep their faded opacity
+        emphasis: {
+          focus: "series" as const,
+          scale: 1.5,
+          itemStyle: { opacity: 1, borderColor: COLORS.strong, borderWidth: 1.5 },
+        },
         blur: { itemStyle: { opacity: 0.25 } },
-        // with several portfolios, each diamond is named beside it
+        // with several portfolios, each diamond is named beside it, after a diamond in its
+        // colour; names that would overlap (portfolios close together) are moved apart
+        // vertically, with a line back to their diamond
         label: {
-          show: several,
+          show: false,
           position: "right" as const,
           distance: 8,
+          align: "left" as const,
+          verticalAlign: "middle" as const,
           color: COLORS.strong,
           fontSize: 11,
-          formatter: (q: any) => (q.data.symbol === "diamond" ? q.name : ""),
+          formatter: (q: any) => `{mark|\u25C6} ${q.name}`,
+          rich: { mark: { color: colour(p), fontSize: 10 } },
         },
+        // pinned beside its diamond (an explicit position, so the shift below isn't undone when
+        // the chart is redrawn); then names that overlap are moved apart
+        labelLayout: (q: any) => ({
+          x: q.rect.x + q.rect.width + 8,
+          y: q.rect.y + q.rect.height / 2,
+          moveOverlap: "shiftY" as const,
+        }),
+        labelLine: { show: true, length2: 0, lineStyle: { color: COLORS.muted, width: 1 } },
         tooltip: {
           formatter: (q: any) =>
             q.data.symbol === "diamond"
