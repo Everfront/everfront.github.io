@@ -239,11 +239,18 @@
         Each cell is the yearly {kind} return of investing at the start of a quarter and holding for a whole number of
         quarters, from 1 to 15 years.
       </p>
-      <ul class="legend" aria-label="Colour key">
-        {#each legend as band (band.label)}
-          <li><span class="swatch" style:background={band.color}></span>{band.label}</li>
-        {/each}
-      </ul>
+      <div class="scale" role="img" aria-label="Colour key: from {legend.bands[0].label} (darkest red) to {legend.bands[legend.bands.length - 1].label} (darkest blue), in bands of 1 point">
+        <div class="scale-bands">
+          {#each legend.bands as band (band.label)}
+            <span style:background={band.color} title={band.label}></span>
+          {/each}
+        </div>
+        <div class="scale-ticks" aria-hidden="true">
+          {#each legend.ticks as tick (tick.label)}
+            <span style:left="{tick.at * 100}%">{tick.label}</span>
+          {/each}
+        </div>
+      </div>
       <Chart option={heatmap} height={heatmapHeight(backtest.heatmap)} stale={backtestStale} label="Heatmap of {kind} yearly returns by start quarter and holding period" />
     </section>
 
@@ -413,6 +420,36 @@
     display: flex;
     align-items: center;
     gap: 0.35rem;
+  }
+  .scale {
+    max-width: 36rem;
+    margin: 0 0 0.75rem;
+  }
+  .scale-bands {
+    display: flex;
+    height: 12px;
+    gap: 1px;
+  }
+  .scale-bands span {
+    flex: 1;
+  }
+  .scale-bands span:first-child {
+    border-radius: 2px 0 0 2px;
+  }
+  .scale-bands span:last-child {
+    border-radius: 0 2px 2px 0;
+  }
+  .scale-ticks {
+    position: relative;
+    height: 1.2em;
+    margin-top: 2px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+  }
+  .scale-ticks span {
+    position: absolute;
+    transform: translateX(-50%);
+    white-space: nowrap;
   }
   .swatch {
     width: 14px;

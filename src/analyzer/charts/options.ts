@@ -106,29 +106,79 @@ function monthAxis(months: string[]) {
 }
 
 // Heatmap colours by band of CAGR: red for losses, blue for gains, light near zero and
-// darker towards the extremes. Bands are 3 points wide for real returns (bounds at 0,
-// ±3, ±6, ±9, ±12%) and 5 for nominal ones (0, ±5, ..., ±20%; not adjusted for
-// inflation, so they run higher). Fixed bands, so the same colour means the same return
-// for every portfolio. Each side's five steps are even in OKLab lightness (about 0.11
-// apart), from the same lightest and darkest colours as before.
-const HEATMAP_COLORS = [
-  "#7a1716", "#a82523", "#cd4b44", "#e77b72", "#f3b2aa",
-  "#b5d8f3", "#7ebceb", "#4a9ad7", "#2075b4", "#13517f",
-];
-const HEATMAP_BAND_WIDTH = { real: 0.03, nominal: 0.05 };
-const HEATMAP_SIDE = HEATMAP_COLORS.length / 2; // bands on each side of zero
+// darker towards the extremes. Bands are 1 point wide; the darkest colour on each side is
+// for ±12% and beyond for real returns, and ±20% and beyond for nominal ones (not adjusted
+// for inflation, so they run higher). Fixed bands, so the same colour means the same
+// return for every portfolio. Each side's colours are spaced evenly in OKLab along the path
+// through these anchors, from lightest (OKLab lightness 0.92 red, 0.93 blue, near zero) to
+// darkest, in even lightness steps.
+const HEATMAP_ANCHORS = {
+  loss: ["#fddad5", "#f59e95", "#e35f56", "#b4322d", "#7a1716"],
+  gain: ["#d4ebfe", "#92c5ed", "#4e9edb", "#2276b5", "#13517f"],
+};
+const HEATMAP_BAND_WIDTH = 0.01;
+const HEATMAP_DARKEST = { real: 0.12, nominal: 0.2 }; // the darkest band starts here
 
-/** [lower bound, upper bound, colour] of each band; null: unbounded. */
+type Lab = [number, number, number];
+
+function toOklab(hex: string): Lab {
+  const lin = [1, 3, 5].map((i) => {
+    const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  });
+  const [r, g, b] = lin;
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+  ];
+}
+
+function fromOklab([L, A, B]: Lab): string {
+  const l = (L + 0.3963377774 * A + 0.2158037573 * B) ** 3;
+  const m = (L - 0.1055613458 * A - 0.0638541728 * B) ** 3;
+  const s = (L - 0.0894841775 * A - 1.291485548 * B) ** 3;
+  const rgb = [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+  return (
+    "#" +
+    rgb
+      .map((c) => {
+        const v = c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055;
+        return Math.round(Math.min(1, Math.max(0, v)) * 255)
+          .toString(16)
+          .padStart(2, "0");
+      })
+      .join("")
+  );
+}
+
+/** `count` colours from the first anchor to the last, evenly spaced along their path. */
+function ramp(anchors: string[], count: number): string[] {
+  const labs = anchors.map(toOklab);
+  return Array.from({ length: count }, (_, i) => {
+    const t = (count === 1 ? 0 : i / (count - 1)) * (labs.length - 1);
+    const k = Math.min(Math.floor(t), labs.length - 2);
+    const f = t - k;
+    return fromOklab(labs[k].map((v, j) => v + (labs[k + 1][j] - v) * f) as Lab);
+  });
+}
+
+/** [lower bound, upper bound, colour] of each band, from the lowest; null: unbounded. */
 function heatmapBands(real: boolean): [number | null, number | null, string][] {
-  const width = real ? HEATMAP_BAND_WIDTH.real : HEATMAP_BAND_WIDTH.nominal;
-  // bounds at -4, -3, ..., 4 widths, rounded so that labels and comparisons are exact
-  const at = (k: number) => Math.round(k * width * 1000) / 1000;
-  const last = HEATMAP_COLORS.length - 1;
-  return HEATMAP_COLORS.map((color, i) => [
-    i === 0 ? null : at(i - HEATMAP_SIDE),
-    i === last ? null : at(i - HEATMAP_SIDE + 1),
-    color,
-  ]);
+  const darkest = real ? HEATMAP_DARKEST.real : HEATMAP_DARKEST.nominal;
+  const side = Math.round(darkest / HEATMAP_BAND_WIDTH) + 1; // bands on each side of zero
+  const colors = [...ramp(HEATMAP_ANCHORS.loss, side).reverse(), ...ramp(HEATMAP_ANCHORS.gain, side)];
+  // bounds at whole multiples of the width, rounded so that labels and comparisons are exact
+  const at = (k: number) => Math.round(k * HEATMAP_BAND_WIDTH * 1000) / 1000;
+  const last = colors.length - 1;
+  return colors.map((color, i) => [i === 0 ? null : at(i - side), i === last ? null : at(i - side + 1), color]);
 }
 
 const HEATMAP_ROW_PX = 7; // per start quarter
@@ -143,13 +193,23 @@ export function heatmapHeight(heatmap: Backtest["heatmap"]): number {
   return heatmap.start_months.length * HEATMAP_ROW_PX + 76;
 }
 
-/** The heatmap's colour key, drawn in HTML beside the chart so that it wraps on narrow
- * screens (ECharts' own legend is one line, cut off on a phone). */
+/** The heatmap's colour key, drawn in HTML above the chart: one swatch per band (with
+ * its range as a tooltip), and labels at the bounds every 3 points (real) or 5 (nominal). */
 export function heatmapLegend(real: boolean) {
-  return heatmapBands(real).map(([lo, hi, color]) => ({
-    color,
-    label: lo == null ? `< ${bound(hi!)}%` : hi == null ? `≥ ${bound(lo)}%` : `${bound(lo)} to ${bound(hi)}%`,
-  }));
+  const bands = heatmapBands(real);
+  const every = real ? 0.03 : 0.05;
+  const isTick = (v: number) => Math.abs(Math.round(v / every) * every - v) < 1e-9;
+  return {
+    bands: bands.map(([lo, hi, color]) => ({
+      color,
+      label: lo == null ? `< ${bound(hi!)}%` : hi == null ? `≥ ${bound(lo)}%` : `${bound(lo)} to ${bound(hi)}%`,
+    })),
+    // label at the left edge of band i (i = 1 .. bands - 1), as a fraction of the key's width
+    ticks: bands
+      .map(([lo], i) => ({ lo, at: i / bands.length }))
+      .filter((t): t is { lo: number; at: number } => t.lo != null && isTick(t.lo))
+      .map(({ lo, at }) => ({ at, label: `${lo > 0 ? "+" : ""}${bound(lo)}%` })),
+  };
 }
 
 /** "5 years 3 months" */
