@@ -49,3 +49,8 @@ export function monthsFrom(start: string, count: number): string[] {
   const first = monthIndex(start);
   return Array.from({ length: count }, (_, i) => monthFromIndex(first + i));
 }
+
+/** A whole number with a comma every three digits (1,371,255), whatever the reader's locale. */
+export function grouped(n: number): string {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}

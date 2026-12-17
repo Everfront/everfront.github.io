@@ -4,7 +4,7 @@
 // whatever isn't selected. The marks' blue and red are the same in both themes.
 import type { EChartsOption } from "echarts";
 import type { Backtest, Box, Cloud, Crisis, Retirement, UniversePoint } from "../api";
-import { monthFromIndex, monthIndex, monthName, monthsFrom, pct } from "../format";
+import { grouped, monthFromIndex, monthIndex, monthName, monthsFrom, pct } from "../format";
 
 export type Theme = "light" | "dark";
 
@@ -1088,7 +1088,7 @@ export function universeOption(
           formatter: (p: any) => {
             const [x, y, count] = p.data as [number, number, number];
             return (
-              `<b>${count.toLocaleString("en-IN")} portfolio${count === 1 ? "" : "s"}</b><br/>` +
+              `<b>${grouped(count)} portfolio${count === 1 ? "" : "s"}</b><br/>` +
               `<span style="color:${COLORS.muted}">${xLabel} ${span(x - dx / 2, x + dx / 2)}<br/>` +
               `${yLabel} ${span(y - dy / 2, y + dy / 2)}</span>`
             );

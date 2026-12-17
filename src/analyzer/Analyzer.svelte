@@ -32,7 +32,7 @@
     withdrawalOption,
   } from "./charts/options";
   import CompareTable from "./CompareTable.svelte";
-  import { duration, monthName } from "./format";
+  import { duration, grouped, monthName } from "./format";
   import HeatmapCompare from "./HeatmapCompare.svelte";
   import Headline from "./Headline.svelte";
   import { shownTheme, THEME_EVENT, type Theme } from "../theme";
@@ -665,7 +665,7 @@
   {#if meta.universe}
     {@const u = meta.universe}
     <section bind:this={universeSection} aria-labelledby="universe-heading">
-      <h2 id="universe-heading">Among {u.portfolios.toLocaleString("en-IN")} portfolios</h2>
+      <h2 id="universe-heading">Among {grouped(u.portfolios)} portfolios</h2>
       <p class="muted caption">
         Every portfolio of up to {u.max_assets} of the {u.assets.length} assets with history since 1999, in 10% steps,
         measured over the months they share ({monthName(u.period.start)} to {monthName(u.period.end)}) with the same
@@ -706,14 +706,14 @@
       {/if}
 
       <h3>{universeKind === "real" ? "Real" : "Nominal"} CAGR against standard deviation</h3>
-      <Chart option={stdChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' {universeKind} CAGR against standard deviation, with each asset and your portfolios marked" />
+      <Chart option={stdChart} height={380} stale={universeStale} label="Density map of {grouped(u.portfolios)} portfolios' {universeKind} CAGR against standard deviation, with each asset and your portfolios marked" />
 
       <h3>15-year baseline against ulcer index</h3>
       <p class="muted caption">
         The baseline is the 15th percentile of the {universeKind} CAGRs of every 15-year window: 85% of them did
         better. The ulcer index measures how deep and long the drawdowns were.
       </p>
-      <Chart option={ulcerChart} height={380} stale={universeStale} label="Density map of {u.portfolios} portfolios' 15-year baseline {universeKind} CAGR against ulcer index, with each asset and your portfolios marked" />
+      <Chart option={ulcerChart} height={380} stale={universeStale} label="Density map of {grouped(u.portfolios)} portfolios' 15-year baseline {universeKind} CAGR against ulcer index, with each asset and your portfolios marked" />
     </section>
   {/if}
 {/if}
