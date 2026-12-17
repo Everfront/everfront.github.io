@@ -405,6 +405,36 @@
     theme && universe ? universeOption(universe.charts.ulcer_baseline15, placed, assetNames, universeKind) : null,
   );
 
+  /**
+   * A key's entries on one line if they all fit, else one per line (an action): checked
+   * when its width changes (a phone rotated, a window resized) and when its entries do
+   * (portfolios added, removed or renamed).
+   */
+  function stackWhenWrapped(node: HTMLElement) {
+    let width = -1;
+    const check = () => {
+      node.classList.remove("stacked");
+      const items = [...node.children] as HTMLElement[];
+      node.classList.toggle("stacked", items.some((item) => item.offsetTop !== items[0].offsetTop));
+    };
+    // only a new width: stacking changes the height, which mustn't set off another check
+    const resized = new ResizeObserver(() => {
+      if (node.clientWidth !== width) {
+        width = node.clientWidth;
+        check();
+      }
+    });
+    const changed = new MutationObserver(check);
+    resized.observe(node);
+    changed.observe(node, { childList: true, subtree: true, characterData: true });
+    return {
+      destroy() {
+        resized.disconnect();
+        changed.disconnect();
+      },
+    };
+  }
+
   /** "A, B and C" */
   function listed(names: string[]): string {
     return names.length < 2 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
@@ -672,7 +702,7 @@
         taxes and costs. Gray shows where the portfolios lie, darker where there are more. The line is the frontier:
         no portfolio has a higher return for the same or less risk. Hover over a mark to see what it is.
       </p>
-      <ul class="legend" aria-label="Key">
+      <ul class="legend" aria-label="Key" use:stackWhenWrapped>
         <li><span class="swatch cloud"></span>Portfolios</li>
         <li><span class="dot asset"></span>Each asset on its own</li>
         {#each withBacktest as p (p.slot)}
@@ -789,6 +819,10 @@
     list-style: none;
     font-size: 0.75rem;
     color: var(--text-muted);
+  }
+  /* see stackWhenWrapped */
+  .legend:global(.stacked) {
+    flex-direction: column;
   }
   .legend li {
     display: flex;
